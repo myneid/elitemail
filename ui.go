@@ -1,0 +1,302 @@
+package main
+
+import (
+	"fmt"
+	"github.com/rivo/uniseg"
+	"strings"
+	"unicode"
+)
+
+var folders = []string{"Inbox", "Starred", "Unread", "All loaded"}
+
+type model struct {
+	mail                          []message
+	tab, folder, pos, scroll      int
+	hidden, reading, search, live bool
+	query                         string
+	pending                       [4]bool
+	errors                        [4]error
+}
+
+func demo() model {
+	return model{mail: []message{
+		{"Maya Chen", "Postcards from the coast", "Hey,\n\nHere’s the sunset palette for the new cover. What do you think?\n\n  Clay     #E87964\n  Apricot  #FFCB86\n  Lagoon   #154A61\n\nMaya", 0, true, true},
+		{"Lou Martin", "Saturday on the trail", "Meet at the north trailhead at 7? I’ll bring the coffee.", 0, true, false},
+		{"Nina Park", "Review notes · December", "The shorter intro works. Let’s use it.", 0, false, false},
+		{"Photo Club", "Winter light", "Our next photo walk starts at the pier.", 1, true, false},
+		{"Riders", "Weekend loop", "Sunday at 8. Meet outside the café.", 1, false, true},
+		{"Bookshop", "Your order shipped", "Your books should arrive on Thursday.", 2, true, false},
+		{"Calendar", "Design review", "Tomorrow at 2 pm.", 2, true, false},
+		{"Terminal Club", "Images over SSH", "Which graphics protocol are you using?", 3, false, true},
+	}}
+}
+func (m model) visible() []message {
+	var out []message
+	for _, v := range m.mail {
+		if m.folder == 0 && v.Tab != m.tab || m.folder == 1 && !v.Star || m.folder == 2 && !v.Unread {
+			continue
+		}
+		if strings.Contains(strings.ToLower(v.Subject+" "+v.From+" "+v.Body), strings.ToLower(m.query)) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+func (m *model) reset() { m.pos = 0; m.scroll = 0; m.reading = false }
+func (m *model) key(k rune) bool {
+	if k == 3 {
+		return true
+	}
+	if m.search {
+		switch k {
+		case 27:
+			m.query = ""
+			m.search = false
+		case 10, 13:
+			m.search = false
+		case 8, 127:
+			r := []rune(m.query)
+			if len(r) > 0 {
+				m.query = string(r[:len(r)-1])
+			}
+		default:
+			if unicode.IsPrint(k) && len(m.query) < 128 {
+				m.query += string(k)
+			}
+		}
+		m.reset()
+		return false
+	}
+	switch k {
+	case 'q':
+		return true
+	case '1', '2', '3', '4':
+		m.tab = int(k - '1')
+		m.folder = 0
+		m.reset()
+	case 9:
+		m.tab = (m.tab + 1) % 4
+		m.folder = 0
+		m.reset()
+	case '/':
+		m.search = true
+		m.query = ""
+		m.reset()
+	case 'b':
+		m.hidden = !m.hidden
+	case 'f':
+		m.folder = (m.folder + 1) % len(folders)
+		m.reset()
+	case 27:
+		if m.reading {
+			m.reading = false
+			m.scroll = 0
+		} else {
+			m.query = ""
+			m.reset()
+		}
+	case 10, 13:
+		m.reading = len(m.visible()) > 0
+	case 'j', 'k':
+		delta := 1
+		if k == 'k' {
+			delta = -1
+		}
+		if m.reading {
+			m.scroll = max(0, m.scroll+delta)
+		} else {
+			m.pos = max(0, min(len(m.visible())-1, m.pos+delta))
+			m.scroll = 0
+		}
+	}
+	return false
+}
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+func split(s string, n int) (string, string, int) {
+	g := uniseg.NewGraphemes(s)
+	w, i := 0, 0
+	for g.Next() {
+		if w+g.Width() > n {
+			break
+		}
+		w += g.Width()
+		_, i = g.Positions()
+	}
+	return s[:i], s[i:], w
+}
+func cell(s string, n int, style string) string {
+	if n <= 0 {
+		return ""
+	}
+	a, _, w := split(clean(s), n)
+	return "\x1b[" + style + "m" + a + strings.Repeat(" ", n-w) + "\x1b[0m"
+}
+
+const accent = "1;96"
+const active = "1;30;106"
+const muted = "90"
+
+func (m *model) view(w, h int) string {
+	if w < 32 || h < 9 {
+		return "\x1b[H\x1b[2J" + cell("Resize to 32×9", w, "33")
+	}
+	a := m.visible()
+	m.pos = max(0, min(m.pos, len(a)-1))
+	left, mid := 0, 0
+	if w >= 100 && !m.hidden {
+		left = 17
+	}
+	if w-left >= 69 {
+		mid = min(44, (w-left)*2/5)
+	} else if !m.reading {
+		mid = w - left
+	}
+	right := w - left - mid
+	var lines []string
+	if right > 0 && len(a) > 0 {
+		for _, p := range strings.Split(a[m.pos].Body, "\n") {
+			p = clean(p)
+			if p == "" {
+				lines = append(lines, "")
+			}
+			for p != "" {
+				s, rest, _ := split(p, right-3)
+				lines = append(lines, s)
+				p = rest
+				if len(lines) >= 4000 {
+					break
+				}
+			}
+			if len(lines) >= 4000 {
+				break
+			}
+		}
+	}
+	m.scroll = min(m.scroll, max(0, len(lines)-(h-7)))
+	title := "DEMO"
+	if m.live {
+		title = "READ ONLY · loaded counts"
+	}
+	if m.search || m.query != "" {
+		title = "/ " + m.query
+		if m.search {
+			title += "▏"
+		}
+	}
+	var out strings.Builder
+	out.WriteString("\x1b[H" + cell("  EliteMail", 14, active) + cell("  "+title, w-14, "97;44") + "\r\n")
+	for i, t := range tabs {
+		count := 0
+		for _, v := range m.mail {
+			if v.Tab == i && v.Unread {
+				count++
+			}
+		}
+		badge := fmt.Sprint(count)
+		if m.pending[i] {
+			badge = "…"
+		} else if m.errors[i] != nil {
+			badge = "!"
+		}
+		style := "36"
+		if m.folder == 0 && i == m.tab {
+			style = active
+		}
+		if w < 60 {
+			t = t[:3]
+		}
+		out.WriteString(cell(fmt.Sprintf(" %d %s %s", i+1, t, badge), w*(i+1)/4-w*i/4, style))
+	}
+	start := max(0, m.pos-max(1, (h-4)/2)+1)
+	for y := 0; y < h-3; y++ {
+		out.WriteString("\r\n")
+		if left > 0 {
+			s, style := "", "37"
+			if y == 0 {
+				s = " FOLDERS"
+				style = accent
+			} else if y <= len(folders) {
+				s = " " + folders[y-1]
+				if y == m.folder+1 {
+					style = "1;97;44"
+				}
+			}
+			out.WriteString(cell(s, left-1, style) + cell("│", 1, muted))
+		}
+		if mid > 0 {
+			s, style := "", "37"
+			i := start + (y-1)/2
+			if y == 0 {
+				s = fmt.Sprintf(" %s · %d", folders[m.folder], len(a))
+				style = accent
+			} else if i < len(a) {
+				v := a[i]
+				if y%2 == 1 {
+					s = "   " + v.From
+					if v.Unread {
+						s = " ● " + v.From
+						style = "1;97"
+					}
+					if v.Star {
+						s += " ★"
+					}
+				} else {
+					s = "   " + v.Subject
+					style = muted
+				}
+				if i == m.pos {
+					style = "97;44"
+					if y%2 == 1 {
+						style = "1;97;44"
+					}
+				}
+			} else if y == 1 {
+				s = " No messages"
+				if m.pending[m.tab] {
+					s = " Loading…"
+				} else if m.errors[m.tab] != nil {
+					s = " " + m.errors[m.tab].Error()
+				}
+			}
+			out.WriteString(cell(s, mid-1, style) + cell("│", 1, muted))
+		}
+		if right > 0 {
+			s, style := "", "37"
+			if len(a) > 0 {
+				v := a[m.pos]
+				switch y {
+				case 0:
+					s = v.Subject
+					style = accent
+				case 1:
+					s = v.From
+					style = "1;97"
+				case 2:
+					s = strings.Repeat("─", right-3)
+					style = muted
+				default:
+					i := m.scroll + y - 3
+					if i < len(lines) {
+						s = lines[i]
+					}
+				}
+			}
+			out.WriteString(cell(" "+s, right, style))
+		}
+	}
+	hint := " j/k mail  Enter read  / search  1–4 tabs  b sidebar  f folders  q quit"
+	if m.reading {
+		hint = " j/k scroll  Esc back  q quit"
+	} else if m.search {
+		hint = " Enter apply  Esc clear"
+	}
+	out.WriteString("\r\n" + cell(hint, w, active))
+	return out.String()
+}

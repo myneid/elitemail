@@ -1,0 +1,7 @@
+/bin/
+/elitemail
+.env*
+*.db*
+*.json
+*.toml
+.DS_Store
