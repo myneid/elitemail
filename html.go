@@ -1,0 +1,289 @@
+package main
+
+import (
+	"bytes"
+	tea "charm.land/bubbletea/v2"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image/png"
+	"net/url"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+type link struct {
+	URL, Label string
+	Boxes      [][4]float64
+}
+type renderKey struct {
+	html       string
+	w, h, page int
+	online     bool
+}
+type preview struct {
+	key          renderKey
+	pic          tea.Image
+	last, loaded int
+	links        []link
+	failed       bool
+}
+type htmlState struct {
+	helper           string
+	plain, remote    bool
+	current          *preview
+	wanted           renderKey
+	cancel           context.CancelFunc
+	selected, offset int
+	notice           string
+}
+
+func safeWeb(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && len(raw) <= 8192 && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && !strings.Contains(raw, "\\") && strings.IndexFunc(raw, func(r rune) bool { return !unicode.IsPrint(r) || unicode.IsSpace(r) }) < 0
+}
+func renderPage(ctx context.Context, helper string, k renderKey) *preview {
+	p := &preview{key: k, failed: true}
+	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
+	if k.page == 0 && !k.online {
+		select {
+		case <-ctx.Done():
+			return p
+		case <-time.After(170 * time.Millisecond):
+		}
+	}
+	flag := "0"
+	if k.online {
+		flag = "1"
+	}
+	cmd := exec.CommandContext(ctx, helper, strconv.Itoa(k.w), strconv.Itoa(k.h), strconv.Itoa(k.page), flag)
+	cmd.Stdin = strings.NewReader(k.html)
+	data, err := cmd.Output()
+	if err != nil {
+		return p
+	}
+	var f struct {
+		Page, Last, Loaded int
+		PNG                []byte
+		Links              []link
+	}
+	if json.Unmarshal(data, &f) != nil {
+		return p
+	}
+	img, err := png.Decode(bytes.NewReader(f.PNG))
+	if err != nil {
+		return p
+	}
+	p.pic = tea.Image{Image: img, Width: k.w, Height: k.h, Fit: tea.FitStretch, Y: 5}
+	p.last = f.Last
+	p.loaded = f.Loaded
+	p.failed = false
+	for _, l := range f.Links {
+		if safeWeb(l.URL) {
+			p.links = append(p.links, l)
+		}
+	}
+	return p
+}
+func (s *screen) prepare() tea.Cmd {
+	a := s.visible()
+	left, mid := s.columns(s.w)
+	w, h := min(s.w-left-mid, 180), min(s.h-6, 72)
+	k := renderKey{}
+	if s.helper != "" && !s.plain && s.pos < len(a) && s.pos >= 0 && w >= 18 && h >= 4 && a[s.pos].HTML != "" {
+		k = renderKey{a[s.pos].HTML, w, h, s.wanted.page, s.remote && s.reading}
+		if k.html != s.wanted.html || k.online != s.wanted.online || k.w != s.wanted.w || k.h != s.wanted.h {
+			k.page = 0
+		}
+	}
+	if k == s.wanted {
+		return nil
+	}
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.wanted = k
+	s.current = nil
+	s.selected = 0
+	s.notice = ""
+	if k.html == "" {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.cancel = cancel
+	path := s.helper
+	return func() tea.Msg { return renderPage(ctx, path, k) }
+}
+func (s *screen) turn(delta int) tea.Cmd {
+	if s.current == nil {
+		return nil
+	}
+	n := min(s.current.last, max(0, s.wanted.page+delta))
+	if n == s.wanted.page {
+		return nil
+	}
+	k := s.current.key
+	k.page = n
+	s.wanted = k
+	s.current = nil
+	if s.cancel != nil {
+		s.cancel()
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.cancel = cancel
+	path := s.helper
+	return func() tea.Msg { return renderPage(ctx, path, k) }
+}
+func (s *screen) htmlAction(msg tea.Msg) (bool, tea.Cmd) {
+	p := s.current
+	if r, ok := msg.(*preview); ok {
+		if r.key == s.wanted {
+			s.current = r
+		}
+		return true, nil
+	}
+	if s.helper == "" || s.search {
+		return false, nil
+	}
+	if key, ok := msg.(tea.KeyPressMsg); ok {
+		k := key.String()
+		if s.selected > 0 && p != nil {
+			switch k {
+			case "ctrl+c":
+				return true, tea.Quit
+			case "j", "tab", "k":
+				d := 1
+				if k == "k" {
+					d = -1
+				}
+				s.selected = 1 + (s.selected-1+d+len(p.links))%len(p.links)
+				s.offset = 0
+			case "up":
+				s.offset = max(0, s.offset-1)
+			case "down":
+				s.offset++
+			case "enter":
+				raw := p.links[s.selected-1].URL
+				s.selected = 0
+				if safeWeb(raw) {
+					app := "xdg-open"
+					if runtime.GOOS == "darwin" {
+						app = "open"
+					}
+					cmd := exec.Command(app, raw)
+					if cmd.Start() != nil {
+						s.notice = "Browser unavailable"
+					} else {
+						go cmd.Wait()
+					}
+				}
+			case "esc", "q", "l":
+				s.selected = 0
+			}
+			return true, nil
+		}
+		if k == "h" {
+			s.plain = !s.plain
+			return true, s.prepare()
+		}
+		if k == "I" {
+			s.remote = !s.remote
+			return true, s.prepare()
+		}
+		if p != nil && !p.failed {
+			if k == "l" && len(p.links) > 0 {
+				s.selected = 1
+				s.offset = 0
+				return true, nil
+			}
+			if s.reading {
+				switch k {
+				case "j", "down":
+					return true, s.turn(1)
+				case "k", "up":
+					return true, s.turn(-1)
+				}
+			}
+		}
+	}
+	if s.selected != 0 {
+		switch msg.(type) {
+		case tea.MouseClickMsg, tea.MouseWheelMsg:
+			return true, nil
+		}
+	}
+	if p != nil && !p.failed {
+		left, mid := s.columns(s.w)
+		switch x := msg.(type) {
+		case tea.MouseWheelMsg:
+			if x.X >= left+mid && x.Y >= 5 && x.Y < s.h-1 {
+				if x.Button == tea.MouseWheelDown {
+					return true, s.turn(1)
+				}
+				if x.Button == tea.MouseWheelUp {
+					return true, s.turn(-1)
+				}
+			}
+		case tea.MouseClickMsg:
+			if x.Button != tea.MouseLeft {
+				return false, nil
+			}
+			col, row := float64(x.X-left-mid), float64(x.Y-5)
+			for i, l := range p.links {
+				for _, b := range l.Boxes {
+					if col+1 > b[0] && col < b[2] && row+1 > b[1] && row < b[3] {
+						s.selected = i + 1
+						s.offset = 0
+						return true, nil
+					}
+				}
+			}
+		}
+	}
+	return false, nil
+}
+func (s *screen) drawHTML(v *tea.View) {
+	p := s.current
+	if p == nil || s.h < 10 || s.w < 32 || s.search {
+		return
+	}
+	rows := strings.Split(v.Content, "\n")
+	if len(rows) != s.h {
+		return
+	}
+	hint := " HTML unavailable · showing text"
+	if !p.failed {
+		left, mid := s.columns(s.w)
+		pic := p.pic
+		pic.X = left + mid
+		hint = fmt.Sprintf(" HTML %d/%d  l links (%d)  h text  ", p.key.page+1, p.last+1, len(p.links))
+		if s.reading {
+			hint += fmt.Sprintf("j/k page  I images (%d)  Esc back", p.loaded)
+		} else {
+			hint += "Enter read  j/k mail  q quit"
+		}
+		if s.selected > 0 {
+			l := p.links[s.selected-1]
+			rows[0] = cell(fmt.Sprintf(" Link %d/%d  %s", s.selected, len(p.links), l.Label), s.w, active)
+			width := s.w - 2
+			s.offset = min(s.offset, max(0, (len(l.URL)+width-1)/width-(s.h-2)))
+			for i := 1; i < s.h-1; i++ {
+				start := min(len(l.URL), (s.offset+i-1)*width)
+				rows[i] = cell(" "+l.URL[start:min(len(l.URL), start+width)], s.w, "37")
+			}
+			hint = " Enter opens in browser  Esc cancel  j/k link  ↑↓ scroll"
+		} else {
+			v.Images = []tea.Image{pic}
+		}
+	}
+	if s.notice != "" {
+		hint = s.notice
+	}
+	rows[s.h-1] = cell(hint, s.w, active)
+	v.Content = strings.Join(rows, "\n")
+}

@@ -21,6 +21,7 @@ type message struct {
 	From, Subject, Body string
 	Tab                 int
 	Unread, Star        bool
+	HTML                string
 }
 type part struct {
 	MimeType, Filename string
@@ -29,18 +30,19 @@ type part struct {
 	Parts              []part
 }
 
-func (p part) text() string {
+func (p part) text() string { return p.bodyFor("text/plain") }
+func (p part) bodyFor(kind string) string {
 	if p.Filename != "" {
 		return ""
 	}
-	if p.MimeType == "text/plain" {
+	if p.MimeType == kind {
 		b, e := base64.RawURLEncoding.DecodeString(strings.TrimRight(p.Body.Data, "="))
 		if e == nil {
 			return string(b)
 		}
 	}
 	for _, child := range p.Parts {
-		if s := child.text(); s != "" {
+		if s := child.bodyFor(kind); s != "" {
 			return s
 		}
 	}
@@ -54,7 +56,7 @@ type letter struct {
 }
 
 func (l letter) parse(tab int) message {
-	m := message{Tab: tab, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text()}
+	m := message{Tab: tab, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text(), HTML: l.Payload.bodyFor("text/html")}
 	if m.Body == "" {
 		m.Body = html.UnescapeString(l.Snippet) + "\n\n[Snippet only · no plain text part]"
 	}

@@ -51,9 +51,25 @@ its last good snapshot. Demo mode does not read this cache.
 
 The Gmail adapter uses GET only, up to eight messages per category.
 Counts, search and folder filters only cover those messages. No sending,
-marking read or fetching external images. HTML-only messages show snippets.
+marking read or loading external images by default. HTML-only messages show
+snippets unless a renderer is configured.
+
+## Optional HTML preview
+
+Pass -renderer /absolute/path/to/helper to enable a trusted local renderer.
+The helper receives private HTML on stdin. No renderer is bundled yet.
+Its arguments are width and height in cells, zero-based page, and a 0/1
+remote-image flag. It returns JSON with a base64 PNG, Last (zero-based),
+Loaded (image count) and Links (URL, Label and Boxes of [left,top,right,bottom]
+in page-relative cells). Use -kitty to force Kitty graphics.
+Remote images require -remote-images or I and opening a message; image
+requests can reveal that you opened it. Use a helper that enforces this policy.
+
+- h: switch between text and HTML; Enter then j/k: page through HTML
+- Click a link or press l to inspect the destination, j/k to change selection,
+  Enter to open in the host browser, Esc to cancel.
 
 ## Roadmap
 
-Threaded conversations, full mailbox search, optional HTML and link handling,
+Threaded conversations, full mailbox search, bundled cross-platform HTML rendering,
 accessible themes and signed distribution.

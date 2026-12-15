@@ -8,6 +8,7 @@ import (
 )
 
 type screen struct {
+	htmlState
 	model
 	w, h    int
 	ctx     context.Context
@@ -38,6 +39,9 @@ func (s *screen) sync() tea.Cmd {
 }
 func (s *screen) Init() tea.Cmd { return s.sync() }
 func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if handled, cmd := s.htmlAction(msg); handled {
+		return s, cmd
+	}
 	switch x := msg.(type) {
 	case tea.WindowSizeMsg:
 		s.w = x.Width
@@ -106,16 +110,17 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if x.tab == len(tabs)-1 {
 			s.updates = nil
-			return s, nil
+			return s, s.prepare()
 		}
-		return s, s.next()
+		return s, tea.Batch(s.next(), s.prepare())
 	}
-	return s, nil
+	return s, s.prepare()
 }
 func (s *screen) View() tea.View {
 	v := tea.NewView(strings.ReplaceAll(s.view(s.w, s.h), "\r\n", "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
+	s.drawHTML(&v)
 	return v
 }
 

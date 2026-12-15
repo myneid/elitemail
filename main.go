@@ -9,6 +9,7 @@ import (
 
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 )
 
@@ -23,6 +24,9 @@ func run() error {
 	config := flag.String("config", "", "optional TOML settings file")
 	login := flag.String("login", "", "sign in with a Google Desktop OAuth JSON file")
 	noCache := flag.Bool("no-cache", false, "do not read or write the local mail cache")
+	renderer := flag.String("renderer", "", "absolute path to trusted local HTML helper")
+	kitty := flag.Bool("kitty", false, "force Kitty graphics for HTML")
+	remote := flag.Bool("remote-images", false, "load remote images on opening a message")
 	flag.Parse()
 	var opts struct {
 		Hide bool `toml:"hide_sidebar"`
@@ -37,6 +41,11 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	app := &screen{ctx: ctx, model: m}
+	if *renderer != "" && !strings.HasPrefix(*renderer, "/") {
+		return fmt.Errorf("renderer needs an absolute path")
+	}
+	app.helper = *renderer
+	app.remote = *remote
 	if *live || *login != "" {
 		app.model = model{live: true}
 		if *login != "" {
@@ -67,6 +76,10 @@ func run() error {
 	}
 	app.hidden = opts.Hide
 	app.tab = max(0, min(3, opts.Tab-1))
-	_, err := tea.NewProgram(app, tea.WithContext(ctx)).Run()
+	options := []tea.ProgramOption{tea.WithContext(ctx)}
+	if *kitty {
+		options = append(options, tea.WithImageProtocol(tea.ImageProtocolKitty))
+	}
+	_, err := tea.NewProgram(app, options...).Run()
 	return err
 }
