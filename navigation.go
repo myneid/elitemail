@@ -1,6 +1,9 @@
 package main
 
 func (m model) columns(w int) (left, mid int) {
+	if m.wide && m.reading {
+		return 0, 0
+	}
 	if (w >= 100 || m.expanded && w >= 50 && !m.reading) && !m.hidden {
 		left = 17
 	}
@@ -29,8 +32,13 @@ func (m *model) click(x, y, w, h int) {
 	left, mid := m.columns(w)
 	switch {
 	case x < left:
-		if y >= 3 && y-3+m.folderTop < m.folderCount() {
-			m.folder = y - 3 + m.folderTop
+		if y >= 3 && y-3+m.folderTop < m.sidebarRows() {
+			idx := m.sidebarIndex(y - 3 + m.folderTop)
+			if idx < 0 {
+				m.toggleTags(h)
+				return
+			}
+			m.folder = idx
 			m.reset()
 		}
 	case x < left+mid:

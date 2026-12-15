@@ -8,6 +8,7 @@ import (
 )
 
 type model struct {
+	imageShowing bool
 	folderState
 	mail                          []message
 	tab, folder, pos, scroll      int
@@ -46,7 +47,7 @@ func (m model) visible() []message {
 	}
 	return out
 }
-func (m *model) reset() { m.pos = 0; m.scroll = 0; m.reading = false }
+func (m *model) reset() { m.pos = 0; m.scroll = 0; m.reading = false; m.wide = false }
 func (m *model) key(k rune) bool {
 	if k == 3 {
 		return true
@@ -89,11 +90,15 @@ func (m *model) key(k rune) bool {
 	case 'b':
 		m.hidden = !m.hidden
 	case 'f':
-		m.folder = (m.folder + 1) % m.folderCount()
+		m.folder++
+		if m.folder >= m.folderCount() {
+			m.folder = 0
+		}
 		m.reset()
 	case 27:
 		if m.reading {
 			m.reading = false
+			m.wide = false
 			m.scroll = 0
 		} else {
 			m.query = ""
@@ -159,7 +164,7 @@ func (m *model) view(w, h int) string {
 	left, mid := m.columns(w)
 	right := w - left - mid
 	var lines []string
-	if right > 0 && len(a) > 0 {
+	if right > 0 && len(a) > 0 && !m.imageShowing {
 		for _, p := range strings.Split(a[m.pos].Body, "\n") {
 			p = clean(p)
 			if p == "" {
@@ -253,10 +258,26 @@ func (m *model) view(w, h int) string {
 					s += " !"
 				}
 				style = accent
-			} else if y+m.folderTop <= m.folderCount() {
-				s = " " + m.spec(y-1+m.folderTop).name
-				if y+m.folderTop == m.folder+1 {
-					style = "1;97;44"
+			} else if y+m.folderTop <= m.sidebarRows() {
+				idx := m.sidebarIndex(y - 1 + m.folderTop)
+				if idx < 0 {
+					marker := "▸"
+					if m.tagsOpen {
+						marker = "▾"
+					}
+					s = fmt.Sprintf(" %s All Tags %d", marker, len(m.custom))
+					style = accent
+					if !m.tagsOpen && m.folder >= len(system) {
+						style = "1;97;44"
+					}
+				} else {
+					s = " " + m.spec(idx).name
+					if idx >= len(system) {
+						s = "  " + s
+					}
+					if idx == m.folder {
+						style = "1;97;44"
+					}
 				}
 			}
 			out.WriteString(cell(s, left-1, style) + cell("│", 1, muted))
@@ -328,7 +349,7 @@ func (m *model) view(w, h int) string {
 			out.WriteString(cell(" "+s, right, style))
 		}
 	}
-	hint := " j/k mail  Enter read  / search  1–4 tabs  b sidebar  f folders  q quit"
+	hint := " j/k mail  Enter read  / search  1–4 tabs  t tags  w wide  b sidebar  f folders  q quit"
 	if m.reading {
 		hint = " j/k scroll  Esc back  q quit"
 	} else if m.search {

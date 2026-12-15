@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"math"
 	"net/url"
 	"os/exec"
 	"regexp"
@@ -45,6 +46,7 @@ type htmlState struct {
 	notice           string
 	top              int
 	recent           []*preview
+	cellW, cellH     int
 	backwards        bool
 	serial           int
 }
@@ -86,7 +88,7 @@ func renderPage(ctx context.Context, helper string, k renderKey) *preview {
 	if err != nil {
 		return p
 	}
-	p.pic = tea.Image{Image: img, Width: k.w, Height: max(k.h, min(100, f.Rows)), Fit: tea.FitStretch, Y: 5}
+	p.pic = tea.Image{Image: img, Width: k.w, Height: max(k.h, min(100, f.Rows)), Fit: tea.FitContain, Y: 5}
 	p.last = f.Last
 	p.loaded = f.Loaded
 	p.failed = false
@@ -128,11 +130,29 @@ func (s *screen) requestPreview(k renderKey, back bool) tea.Cmd {
 	path := s.helper
 	return func() tea.Msg { p := renderPage(ctx, path, k); p.serial = seq; return p }
 }
+
+// Keep the display width fixed. Only round the vertical span to whole cells;
+// FitContain absorbs the fractional row instead of stretching the bitmap.
+func (s *screen) naturalRows(p *preview) float64 {
+	if p == nil || p.pic.Image == nil {
+		return 0
+	}
+	b := p.pic.Image.Bounds()
+	cw, ch := s.cellW, s.cellH
+	if cw <= 0 || ch <= 0 {
+		cw, ch = 10, 20
+	}
+	return float64(p.pic.Width*cw*b.Dy()) / float64(ch*b.Dx())
+}
+func (s *screen) heightFor(p *preview) int { return int(math.Ceil(s.naturalRows(p))) }
+func (s *screen) linkRow(p *preview, y int) float64 {
+	return float64(y+s.top) * float64(p.pic.Height) / max(1, s.naturalRows(p))
+}
 func (s *screen) showPreview(p *preview) {
 	s.current = p
 	s.top = 0
 	if s.backwards {
-		s.top = max(0, p.pic.Height-p.key.h)
+		s.top = max(0, s.heightFor(p)-p.key.h)
 	}
 }
 func (s *screen) prepare() tea.Cmd {
@@ -156,7 +176,7 @@ func (s *screen) turn(delta int) tea.Cmd {
 	if p == nil || p.failed || p.key != s.wanted {
 		return nil
 	}
-	next := min(max(0, s.top+delta), p.pic.Height-p.key.h)
+	next := min(max(0, s.top+delta), max(0, s.heightFor(p)-p.key.h))
 	if next != s.top {
 		s.top = next
 		return nil
@@ -174,6 +194,13 @@ func (s *screen) turn(delta int) tea.Cmd {
 }
 func (s *screen) htmlAction(msg tea.Msg) (bool, tea.Cmd) {
 	p := s.current
+	if caps, ok := msg.(tea.ImageSupportMsg); ok {
+		s.cellW, s.cellH = caps.CellWidth, caps.CellHeight
+		if p != nil {
+			s.top = min(s.top, max(0, s.heightFor(p)-p.key.h))
+		}
+		return true, nil
+	}
 	if r, ok := msg.(*preview); ok {
 		if r.key == s.wanted && r.serial == s.serial {
 			if !r.failed {
@@ -282,10 +309,10 @@ func (s *screen) htmlAction(msg tea.Msg) (bool, tea.Cmd) {
 			if x.Button != tea.MouseLeft || x.Y < 5 || x.Y >= 5+p.key.h {
 				return false, nil
 			}
-			col, row := float64(x.X-left-mid), float64(x.Y-5+s.top)
+			col, row := float64(x.X-left-mid), s.linkRow(p, x.Y-5)
 			for i, l := range p.links {
 				for _, b := range l.Boxes {
-					if col+1 > b[0] && col < b[2] && row+1 > b[1] && row < b[3] {
+					if col+1 > b[0] && col < b[2] && s.linkRow(p, x.Y-4) > b[1] && row < b[3] {
 						s.selected = i + 1
 						s.offset = 0
 						return true, nil
@@ -310,10 +337,11 @@ func (s *screen) drawHTML(v *tea.View) {
 		left, mid := s.columns(s.w)
 		pic := p.pic
 		pic.X = left + mid
+		pic.Height = s.heightFor(p)
 		pic.Y = 5 - s.top
 		clip := image.Rect(pic.X, 5, pic.X+p.key.w, 5+p.key.h)
 		pic.Clip = &clip
-		hint = fmt.Sprintf(" HTML %d/%d  l links (%d)  h text  ", p.key.page+1, p.last+1, len(p.links))
+		hint = fmt.Sprintf(" HTML %d/%d  l links (%d)  h text  w wide  ", p.key.page+1, p.last+1, len(p.links))
 		if s.reading {
 			hint += fmt.Sprintf("j/k scroll  I images (%d)  Esc back", p.loaded)
 		} else {

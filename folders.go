@@ -81,18 +81,56 @@ func (g gmail) getFolder(ctx context.Context, f folderSpec, token string) folder
 }
 
 type folderState struct {
-	custom     []folderSpec
-	pages      map[int]folderPage
-	folderTop  int
-	labelError bool
-	expanded   bool
+	custom         []folderSpec
+	pages          map[int]folderPage
+	folderTop      int
+	labelError     bool
+	expanded       bool
+	tagsOpen, wide bool
 }
 
 func (m model) folderCount() int {
 	if !m.live {
 		return 4
 	}
-	return len(system) + len(m.custom)
+	if m.tagsOpen {
+		return len(system) + len(m.custom)
+	}
+	return len(system)
+}
+
+// The disclosure row is a control, never a Gmail folder or a cache key.
+func (m model) sidebarRows() int {
+	if m.live {
+		return m.folderCount() + 1
+	}
+	return m.folderCount()
+}
+func (m model) sidebarIndex(row int) int {
+	if m.live && row == len(system) {
+		return -1
+	}
+	if m.live && row > len(system) {
+		return row - 1
+	}
+	return row
+}
+func (m *model) toggleTags(h int) {
+	if !m.live {
+		return
+	}
+	m.tagsOpen = !m.tagsOpen
+	if !m.tagsOpen {
+		m.folderTop = 0
+		return
+	}
+	m.hidden = false
+	m.expanded = true
+	row := len(system) + 1
+	if m.folder >= len(system) {
+		row = m.folder + 1
+	}
+	m.folderTop = max(0, min(m.sidebarRows()-max(1, h-4), row-max(1, h-4)+1))
 }
 func (m model) spec(i int) folderSpec {
 	if !m.live && i == 3 {
@@ -156,12 +194,26 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if x.Button == tea.MouseWheelUp {
 				d = -1
 			}
-			s.folderTop = max(0, min(s.folderCount()-max(1, s.h-4), s.folderTop+d))
+			s.folderTop = max(0, min(s.sidebarRows()-max(1, s.h-4), s.folderTop+d))
 			return s, nil
 		}
 	case tea.KeyPressMsg:
 		if !s.search && s.selected == 0 {
 			switch x.String() {
+			case "t":
+				if s.live {
+					s.toggleTags(s.h)
+					return s, s.prepare()
+				}
+			case "w":
+				if s.wide {
+					s.wide = false
+					s.reading = false
+				} else if len(s.visible()) > 0 {
+					s.wide = true
+					s.reading = true
+				}
+				return s, s.prepare()
 			case "r":
 				if s.live && s.folder > 0 {
 					return s, s.fetchFolder(true, false)
@@ -182,7 +234,11 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	old := s.folder
 	_, cmd := s.update(msg)
 	if old != s.folder {
-		s.folderTop = max(0, min(s.folder, max(s.folderTop, s.folder-max(1, s.h-4)+1)))
+		row := s.folder
+		if row >= len(system) {
+			row++
+		}
+		s.folderTop = max(0, min(row, max(s.folderTop, row-max(1, s.h-4)+1)))
 		return s, tea.Batch(cmd, s.fetchFolder(false, false))
 	}
 	return s, cmd

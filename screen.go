@@ -122,6 +122,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return s, s.prepare()
 }
 func (s *screen) View() tea.View {
+	s.imageShowing = s.current != nil && !s.current.failed && !s.search
 	v := tea.NewView(strings.ReplaceAll(s.view(s.w, s.h), "\r\n", "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion

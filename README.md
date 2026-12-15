@@ -18,7 +18,7 @@ and arm64. Local binaries are unsigned; this is not a packaged release.
 
 - 1–4 or Tab: Primary, Social, Updates, Forums
 - j/k or arrow keys: select a message; Enter to read, j/k to scroll, Esc to return
-- b: toggle folders on wide screens; f: cycle folders. Live mode includes All Mail, Sent, Trash and custom Gmail labels. Scroll over the sidebar to reveal more labels.
+- b: toggle folders on wide screens; f: cycle folders. Live mode includes All Mail, Sent, Trash and custom Gmail labels. Click All Tags or press t to expand custom labels. Scroll over the sidebar to reveal more. Press w for a full-width reader; Esc returns to the list.
 - /: filter the current view; Enter applies, Esc clears
 - Click a tab, folder or message to select it. Scroll over the list or reader.
 - r: refresh categories or the selected folder; n: next folder page
