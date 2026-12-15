@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
 	"image/png"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -31,6 +33,7 @@ type preview struct {
 	last, loaded int
 	links        []link
 	failed       bool
+	serial       int
 }
 type htmlState struct {
 	helper           string
@@ -40,6 +43,10 @@ type htmlState struct {
 	cancel           context.CancelFunc
 	selected, offset int
 	notice           string
+	top              int
+	recent           []*preview
+	backwards        bool
+	serial           int
 }
 
 func safeWeb(raw string) bool {
@@ -54,7 +61,7 @@ func renderPage(ctx context.Context, helper string, k renderKey) *preview {
 		select {
 		case <-ctx.Done():
 			return p
-		case <-time.After(170 * time.Millisecond):
+		case <-time.After(75 * time.Millisecond):
 		}
 	}
 	flag := "0"
@@ -68,9 +75,9 @@ func renderPage(ctx context.Context, helper string, k renderKey) *preview {
 		return p
 	}
 	var f struct {
-		Page, Last, Loaded int
-		PNG                []byte
-		Links              []link
+		Page, Last, Loaded, Rows int
+		PNG                      []byte
+		Links                    []link
 	}
 	if json.Unmarshal(data, &f) != nil {
 		return p
@@ -79,7 +86,7 @@ func renderPage(ctx context.Context, helper string, k renderKey) *preview {
 	if err != nil {
 		return p
 	}
-	p.pic = tea.Image{Image: img, Width: k.w, Height: k.h, Fit: tea.FitStretch, Y: 5}
+	p.pic = tea.Image{Image: img, Width: k.w, Height: max(k.h, min(100, f.Rows)), Fit: tea.FitStretch, Y: 5}
 	p.last = f.Last
 	p.loaded = f.Loaded
 	p.failed = false
@@ -90,13 +97,51 @@ func renderPage(ctx context.Context, helper string, k renderKey) *preview {
 	}
 	return p
 }
+
+var hasRemote = regexp.MustCompile("(?i)<img[^>]+src\\s*=\\s*['\"]?(?:https:)?//")
+
+func (s *screen) requestPreview(k renderKey, back bool) tea.Cmd {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.serial++
+	seq := s.serial
+	s.wanted = k
+	s.backwards = back
+	s.selected = 0
+	s.notice = ""
+	if k.html == "" || s.current == nil || s.current.key.html != k.html || s.current.key.w != k.w || s.current.key.h != k.h || (!k.online && s.current.key.online) {
+		s.current = nil
+		s.top = 0
+	}
+	if k.html == "" {
+		return nil
+	}
+	for _, p := range s.recent {
+		if p.key == k {
+			s.showPreview(p)
+			return nil
+		}
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.cancel = cancel
+	path := s.helper
+	return func() tea.Msg { p := renderPage(ctx, path, k); p.serial = seq; return p }
+}
+func (s *screen) showPreview(p *preview) {
+	s.current = p
+	s.top = 0
+	if s.backwards {
+		s.top = max(0, p.pic.Height-p.key.h)
+	}
+}
 func (s *screen) prepare() tea.Cmd {
 	a := s.visible()
 	left, mid := s.columns(s.w)
 	w, h := min(s.w-left-mid, 180), min(s.h-6, 72)
 	k := renderKey{}
 	if s.helper != "" && !s.plain && s.pos < len(a) && s.pos >= 0 && w >= 18 && h >= 4 && a[s.pos].HTML != "" {
-		k = renderKey{a[s.pos].HTML, w, h, s.wanted.page, s.remote && s.reading}
+		k = renderKey{a[s.pos].HTML, w, h, s.wanted.page, s.remote && s.reading && hasRemote.MatchString(a[s.pos].HTML)}
 		if k.html != s.wanted.html || k.online != s.wanted.online || k.w != s.wanted.w || k.h != s.wanted.h {
 			k.page = 0
 		}
@@ -104,46 +149,46 @@ func (s *screen) prepare() tea.Cmd {
 	if k == s.wanted {
 		return nil
 	}
-	if s.cancel != nil {
-		s.cancel()
-	}
-	s.wanted = k
-	s.current = nil
-	s.selected = 0
-	s.notice = ""
-	if k.html == "" {
-		return nil
-	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.cancel = cancel
-	path := s.helper
-	return func() tea.Msg { return renderPage(ctx, path, k) }
+	return s.requestPreview(k, false)
 }
 func (s *screen) turn(delta int) tea.Cmd {
-	if s.current == nil {
+	p := s.current
+	if p == nil || p.failed || p.key != s.wanted {
 		return nil
 	}
-	n := min(s.current.last, max(0, s.wanted.page+delta))
-	if n == s.wanted.page {
+	next := min(max(0, s.top+delta), p.pic.Height-p.key.h)
+	if next != s.top {
+		s.top = next
 		return nil
 	}
-	k := s.current.key
-	k.page = n
-	s.wanted = k
-	s.current = nil
-	if s.cancel != nil {
-		s.cancel()
+	k := p.key
+	if delta > 0 {
+		k.page++
+	} else {
+		k.page--
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.cancel = cancel
-	path := s.helper
-	return func() tea.Msg { return renderPage(ctx, path, k) }
+	if k.page < 0 || k.page > p.last {
+		return nil
+	}
+	return s.requestPreview(k, delta < 0)
 }
 func (s *screen) htmlAction(msg tea.Msg) (bool, tea.Cmd) {
 	p := s.current
 	if r, ok := msg.(*preview); ok {
-		if r.key == s.wanted {
-			s.current = r
+		if r.key == s.wanted && r.serial == s.serial {
+			if !r.failed {
+				s.recent = append([]*preview{r}, s.recent...)
+				bytes := 0
+				for i, v := range s.recent {
+					b := v.pic.Image.Bounds()
+					bytes += b.Dx()*b.Dy()*4 + len(v.key.html)
+					if i >= 6 || bytes > 48<<20 {
+						s.recent = s.recent[:i:i]
+						break
+					}
+				}
+			}
+			s.showPreview(r)
 		}
 		return true, nil
 	}
@@ -203,6 +248,10 @@ func (s *screen) htmlAction(msg tea.Msg) (bool, tea.Cmd) {
 			}
 			if s.reading {
 				switch k {
+				case "pgdown":
+					return true, s.turn(p.key.h - 1)
+				case "pgup":
+					return true, s.turn(1 - p.key.h)
 				case "j", "down":
 					return true, s.turn(1)
 				case "k", "up":
@@ -223,17 +272,17 @@ func (s *screen) htmlAction(msg tea.Msg) (bool, tea.Cmd) {
 		case tea.MouseWheelMsg:
 			if x.X >= left+mid && x.Y >= 5 && x.Y < s.h-1 {
 				if x.Button == tea.MouseWheelDown {
-					return true, s.turn(1)
+					return true, s.turn(3)
 				}
 				if x.Button == tea.MouseWheelUp {
-					return true, s.turn(-1)
+					return true, s.turn(-3)
 				}
 			}
 		case tea.MouseClickMsg:
-			if x.Button != tea.MouseLeft {
+			if x.Button != tea.MouseLeft || x.Y < 5 || x.Y >= 5+p.key.h {
 				return false, nil
 			}
-			col, row := float64(x.X-left-mid), float64(x.Y-5)
+			col, row := float64(x.X-left-mid), float64(x.Y-5+s.top)
 			for i, l := range p.links {
 				for _, b := range l.Boxes {
 					if col+1 > b[0] && col < b[2] && row+1 > b[1] && row < b[3] {
@@ -261,9 +310,12 @@ func (s *screen) drawHTML(v *tea.View) {
 		left, mid := s.columns(s.w)
 		pic := p.pic
 		pic.X = left + mid
+		pic.Y = 5 - s.top
+		clip := image.Rect(pic.X, 5, pic.X+p.key.w, 5+p.key.h)
+		pic.Clip = &clip
 		hint = fmt.Sprintf(" HTML %d/%d  l links (%d)  h text  ", p.key.page+1, p.last+1, len(p.links))
 		if s.reading {
-			hint += fmt.Sprintf("j/k page  I images (%d)  Esc back", p.loaded)
+			hint += fmt.Sprintf("j/k scroll  I images (%d)  Esc back", p.loaded)
 		} else {
 			hint += "Enter read  j/k mail  q quit"
 		}

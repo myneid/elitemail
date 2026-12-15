@@ -1,0 +1,189 @@
+package main
+
+import (
+	tea "charm.land/bubbletea/v2"
+	"context"
+	"net/url"
+	"sort"
+	"strings"
+)
+
+type folderSpec struct{ name, q, id string }
+
+var system = []folderSpec{
+	{"Inbox", "", ""}, {"Starred", "is:starred", ""}, {"Unread", "is:unread", ""}, {"All Mail", "-in:spam -in:trash", ""},
+	{"Snoozed", "is:snoozed", ""}, {"Sent", "in:sent", ""}, {"Drafts", "in:drafts", ""}, {"Important", "is:important", ""},
+	{"Spam", "in:spam", ""}, {"Trash", "in:trash", ""}, {"Promotions", "category:promotions", ""},
+}
+
+type labelsResult struct {
+	items []folderSpec
+	err   error
+}
+
+func (g gmail) labels(ctx context.Context) labelsResult {
+	var data struct {
+		Labels []struct{ ID, Name, Type string }
+	}
+	out := labelsResult{}
+	out.err = g.request(ctx, "labels", &data)
+	for _, l := range data.Labels {
+		if l.Type == "user" && l.ID != "" {
+			out.items = append(out.items, folderSpec{name: clean(l.Name), id: l.ID})
+		}
+	}
+	sort.Slice(out.items, func(i, j int) bool { return strings.ToLower(out.items[i].name) < strings.ToLower(out.items[j].name) })
+	return out
+}
+
+type folderPage struct {
+	mail []message
+	next string
+	err  error
+	busy bool
+}
+type folderResult struct {
+	index int
+	more  bool
+	page  folderPage
+}
+
+func (g gmail) getFolder(ctx context.Context, f folderSpec, token string) folderPage {
+	var list struct {
+		Messages      []struct{ ID string }
+		NextPageToken string
+	}
+	args := url.Values{"maxResults": {"8"}}
+	if f.q != "" {
+		args.Set("q", f.q)
+	}
+	if f.id != "" {
+		args.Set("labelIds", f.id)
+	}
+	if f.q == "in:trash" || f.q == "in:spam" {
+		args.Set("includeSpamTrash", "true")
+	}
+	if token != "" {
+		args.Set("pageToken", token)
+	}
+	if err := g.get(ctx, "?"+args.Encode(), &list); err != nil {
+		return folderPage{err: err}
+	}
+	p := folderPage{next: list.NextPageToken}
+	for _, v := range list.Messages {
+		var l letter
+		if err := g.get(ctx, "/"+url.PathEscape(v.ID)+"?format=full", &l); err != nil {
+			return folderPage{err: err}
+		}
+		p.mail = append(p.mail, l.parse(-1))
+	}
+	return p
+}
+
+type folderState struct {
+	custom     []folderSpec
+	pages      map[int]folderPage
+	folderTop  int
+	labelError bool
+	expanded   bool
+}
+
+func (m model) folderCount() int {
+	if !m.live {
+		return 4
+	}
+	return len(system) + len(m.custom)
+}
+func (m model) spec(i int) folderSpec {
+	if !m.live && i == 3 {
+		return folderSpec{name: "All loaded"}
+	}
+	if i < len(system) {
+		return system[i]
+	}
+	return m.custom[i-len(system)]
+}
+func (s *screen) fetchFolder(refresh, more bool) tea.Cmd {
+	i := s.folder
+	if !s.live || i == 0 {
+		return nil
+	}
+	if s.pages == nil {
+		s.pages = make(map[int]folderPage)
+	}
+	p, exists := s.pages[i]
+	if p.busy || exists && !refresh && !more || more && p.next == "" {
+		return nil
+	}
+	p.busy = true
+	p.err = nil
+	s.pages[i] = p
+	token := ""
+	if more {
+		token = p.next
+	}
+	f := s.spec(i)
+	return func() tea.Msg { return folderResult{i, more, s.reader.getFolder(s.ctx, f, token)} }
+}
+func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch x := msg.(type) {
+	case labelsResult:
+		s.labelError = x.err != nil
+		if x.err == nil {
+			s.custom = x.items
+		}
+		return s, nil
+	case folderResult:
+		old := s.pages[x.index]
+		if x.page.err != nil {
+			old.busy = false
+			old.err = x.page.err
+			s.pages[x.index] = old
+		} else {
+			if x.more {
+				x.page.mail = append(old.mail, x.page.mail...)
+			}
+			s.pages[x.index] = x.page
+		}
+		if s.folder == x.index {
+			return s, s.prepare()
+		}
+		return s, nil
+	case tea.MouseWheelMsg:
+		left, _ := s.columns(s.w)
+		if x.X < left && s.selected == 0 {
+			d := 1
+			if x.Button == tea.MouseWheelUp {
+				d = -1
+			}
+			s.folderTop = max(0, min(s.folderCount()-max(1, s.h-4), s.folderTop+d))
+			return s, nil
+		}
+	case tea.KeyPressMsg:
+		if !s.search && s.selected == 0 {
+			switch x.String() {
+			case "r":
+				if s.live && s.folder > 0 {
+					return s, s.fetchFolder(true, false)
+				}
+			case "n":
+				if s.live && s.folder > 0 {
+					return s, s.fetchFolder(false, true)
+				}
+			case "b":
+				if s.w < 100 {
+					s.expanded = !s.expanded
+					s.hidden = false
+					return s, s.prepare()
+				}
+			}
+		}
+	}
+	old := s.folder
+	_, cmd := s.update(msg)
+	if old != s.folder {
+		s.folderTop = max(0, min(s.folder, max(s.folderTop, s.folder-max(1, s.h-4)+1)))
+		return s, tea.Batch(cmd, s.fetchFolder(false, false))
+	}
+	return s, cmd
+}

@@ -37,8 +37,13 @@ func (s *screen) sync() tea.Cmd {
 	go s.reader.load(s.ctx, s.updates)
 	return s.next()
 }
-func (s *screen) Init() tea.Cmd { return s.sync() }
-func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (s *screen) Init() tea.Cmd {
+	if !s.live {
+		return nil
+	}
+	return tea.Batch(s.sync(), func() tea.Msg { return s.reader.labels(s.ctx) })
+}
+func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if handled, cmd := s.htmlAction(msg); handled {
 		return s, cmd
 	}

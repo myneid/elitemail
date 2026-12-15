@@ -18,10 +18,10 @@ and arm64. Local binaries are unsigned; this is not a packaged release.
 
 - 1–4 or Tab: Primary, Social, Updates, Forums
 - j/k or arrow keys: select a message; Enter to read, j/k to scroll, Esc to return
-- b: toggle folders on wide screens; f: cycle Inbox, Starred, Unread, All loaded
+- b: toggle folders on wide screens; f: cycle folders. Live mode includes All Mail, Sent, Trash and custom Gmail labels. Scroll over the sidebar to reveal more labels.
 - /: filter the current view; Enter applies, Esc clears
 - Click a tab, folder or message to select it. Scroll over the list or reader.
-- r: refresh all four categories in live mode
+- r: refresh categories or the selected folder; n: next folder page
 - q: quit outside search
 
 At fewer than 69 columns, Enter switches from list to reader.
@@ -50,7 +50,7 @@ cached rows the app refreshes in the background. A failed category keeps
 its last good snapshot. Demo mode does not read this cache.
 
 The Gmail adapter uses GET only, up to eight messages per category.
-Counts, search and folder filters only cover those messages. No sending,
+Inbox counts cover loaded messages. Other folders fetch their own pages of eight. Search filters the loaded view. No sending,
 marking read or loading external images by default. HTML-only messages show
 snippets unless a renderer is configured.
 
@@ -60,12 +60,12 @@ Pass -renderer /absolute/path/to/helper to enable a trusted local renderer.
 The helper receives private HTML on stdin. No renderer is bundled yet.
 Its arguments are width and height in cells, zero-based page, and a 0/1
 remote-image flag. It returns JSON with a base64 PNG, Last (zero-based),
-Loaded (image count) and Links (URL, Label and Boxes of [left,top,right,bottom]
+Loaded (image count), optional Rows (rendered height in terminal cells, up to 100 for scrolling), and Links (URL, Label and Boxes of [left,top,right,bottom]
 in page-relative cells). Use -kitty to force Kitty graphics.
 Remote images require -remote-images or I and opening a message; image
 requests can reveal that you opened it. Use a helper that enforces this policy.
 
-- h: switch between text and HTML; Enter then j/k: page through HTML
+- h: switch between text and HTML; Enter then j/k: scroll HTML; PgUp/PgDown move by a screen
 - Click a link or press l to inspect the destination, j/k to change selection,
   Enter to open in the host browser, Esc to cancel.
 

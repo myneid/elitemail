@@ -7,9 +7,8 @@ import (
 	"unicode"
 )
 
-var folders = []string{"Inbox", "Starred", "Unread", "All loaded"}
-
 type model struct {
+	folderState
 	mail                          []message
 	tab, folder, pos, scroll      int
 	hidden, reading, search, live bool
@@ -33,8 +32,12 @@ func demo() model {
 }
 func (m model) visible() []message {
 	var out []message
-	for _, v := range m.mail {
-		if m.folder == 0 && v.Tab != m.tab || m.folder == 1 && !v.Star || m.folder == 2 && !v.Unread {
+	src := m.mail
+	if m.live && m.folder > 0 {
+		src = m.pages[m.folder].mail
+	}
+	for _, v := range src {
+		if m.folder == 0 && v.Tab != m.tab || !m.live && (m.folder == 1 && !v.Star || m.folder == 2 && !v.Unread) {
 			continue
 		}
 		if m.query == "" || strings.Contains(strings.ToLower(v.Subject+" "+v.From+" "+v.Body), strings.ToLower(m.query)) {
@@ -86,7 +89,7 @@ func (m *model) key(k rune) bool {
 	case 'b':
 		m.hidden = !m.hidden
 	case 'f':
-		m.folder = (m.folder + 1) % len(folders)
+		m.folder = (m.folder + 1) % m.folderCount()
 		m.reset()
 	case 27:
 		if m.reading {
@@ -198,6 +201,17 @@ func (m *model) view(w, h int) string {
 			title = "Cache unavailable · memory only"
 		}
 	}
+	if m.live && m.folder > 0 {
+		p := m.pages[m.folder]
+		title = m.spec(m.folder).name + "  ·  r refresh"
+		if p.busy {
+			title += "  ·  Loading…"
+		} else if p.err != nil {
+			title += "  ·  Load failed"
+		} else if p.next != "" {
+			title += "  ·  n more"
+		}
+	}
 	if m.search || m.query != "" {
 		title = "/ " + m.query
 		if m.search {
@@ -235,10 +249,13 @@ func (m *model) view(w, h int) string {
 			s, style := "", "37"
 			if y == 0 {
 				s = " FOLDERS"
+				if m.labelError {
+					s += " !"
+				}
 				style = accent
-			} else if y <= len(folders) {
-				s = " " + folders[y-1]
-				if y == m.folder+1 {
+			} else if y+m.folderTop <= m.folderCount() {
+				s = " " + m.spec(y-1+m.folderTop).name
+				if y+m.folderTop == m.folder+1 {
 					style = "1;97;44"
 				}
 			}
@@ -248,7 +265,7 @@ func (m *model) view(w, h int) string {
 			s, style := "", "37"
 			i := start + (y-1)/2
 			if y == 0 {
-				s = fmt.Sprintf(" %s · %d", folders[m.folder], len(a))
+				s = fmt.Sprintf(" %s · %d", m.spec(m.folder).name, len(a))
 				style = accent
 			} else if i < len(a) {
 				v := a[i]
@@ -273,7 +290,13 @@ func (m *model) view(w, h int) string {
 				}
 			} else if y == 1 {
 				s = " No messages"
-				if m.pending[m.tab] {
+				if m.live && m.folder > 0 {
+					if m.pages[m.folder].busy {
+						s = " Loading…"
+					} else if m.pages[m.folder].err != nil {
+						s = " Load failed · r retry"
+					}
+				} else if m.pending[m.tab] {
 					s = " Loading…"
 				} else if m.errors[m.tab] != nil {
 					s = " " + m.errors[m.tab].Error()
