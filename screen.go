@@ -41,13 +41,17 @@ func (s *screen) Init() tea.Cmd {
 	if !s.live {
 		return nil
 	}
-	return tea.Batch(s.sync(), func() tea.Msg { return s.reader.labels(s.ctx) })
+	return tea.Batch(s.sync(), s.checkMail(""), func() tea.Msg { return s.reader.labels(s.ctx) })
 }
 func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if handled, cmd := s.htmlAction(msg); handled {
 		return s, cmd
 	}
 	switch x := msg.(type) {
+	case checkDue:
+		return s, s.checkMail(string(x))
+	case mailCheck:
+		return s, s.afterCheck(x)
 	case tea.WindowSizeMsg:
 		s.w = x.Width
 		s.h = x.Height

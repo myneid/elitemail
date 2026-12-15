@@ -73,3 +73,12 @@ requests can reveal that you opened it. Use a helper that enforces this policy.
 
 Threaded conversations, full mailbox search, bundled cross-platform HTML rendering,
 accessible themes and signed distribution.
+
+## New mail
+
+While running in live mode, EliteMail checks Gmail history every 30 seconds
+(backing off on errors). Startup establishes a silent baseline. A batch of
+new incoming inbox messages triggers one generic OSC 7501 status notification,
+then clears only the EliteMail status. The terminal controls notification
+delivery. No direct relay, sender, subject, or message text is involved.
+Inside tmux, OSC forwarding requires passthrough and an attached terminal.

@@ -106,6 +106,9 @@ func (g gmail) request(ctx context.Context, path string, dst any) error {
 		return errors.New("Gmail connection failed")
 	}
 	defer r.Body.Close()
+	if r.StatusCode == 404 && strings.HasPrefix(path, "history?") {
+		return errExpiredHistory
+	}
 	if r.StatusCode != 200 {
 		return fmt.Errorf("Gmail returned HTTP %d", r.StatusCode)
 	}
