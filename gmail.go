@@ -18,10 +18,12 @@ import (
 var tabs = []string{"Primary", "Social", "Updates", "Forums"}
 
 type message struct {
-	From, Subject, Body string
-	Tab                 int
-	Unread, Star        bool
-	HTML                string
+	From, Subject, Body   string
+	Tab                   int
+	Unread, Star          bool
+	HTML                  string
+	ID                    string
+	Inbox, Trashed, Draft bool
 }
 type part struct {
 	MimeType, Filename string
@@ -50,13 +52,14 @@ func (p part) bodyFor(kind string) string {
 }
 
 type letter struct {
+	ID       string
 	Payload  part
 	LabelIds []string
 	Snippet  string
 }
 
 func (l letter) parse(tab int) message {
-	m := message{Tab: tab, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text(), HTML: l.Payload.bodyFor("text/html")}
+	m := message{ID: l.ID, Tab: tab, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text(), HTML: l.Payload.bodyFor("text/html")}
 	if m.Body == "" {
 		m.Body = html.UnescapeString(l.Snippet) + "\n\n[Snippet only · no plain text part]"
 	}
@@ -73,6 +76,12 @@ func (l letter) parse(tab int) message {
 	}
 	for _, s := range l.LabelIds {
 		switch s {
+		case "INBOX":
+			m.Inbox = true
+		case "TRASH":
+			m.Trashed = true
+		case "DRAFT":
+			m.Draft = true
 		case "STARRED":
 			m.Star = true
 		case "UNREAD":

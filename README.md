@@ -35,8 +35,7 @@ On a computer with a browser, run:
     ./bin/elitemail -login /path/to/desktop-client.json
 
 The app opens the system browser and receives the authorization code on a
-temporary loopback listener. Sign in on the same machine. The only requested
-scope is gmail.readonly. Tokens are kept in memory for this session only.
+temporary loopback listener. Sign in on the same machine. The default scope is gmail.readonly. Add -write to request gmail.modify instead. Tokens are kept in memory for this session only.
 For a headless host, an existing short-lived Gmail read-only OAuth token in
 ELITEMAIL_ACCESS_TOKEN also works with ./bin/elitemail -live. Avoid pasting
 credentials in shell history, screenshots or issue reports.
@@ -49,7 +48,18 @@ lookup precede cache loading; this is not an offline login. After loading
 cached rows the app refreshes in the background. A failed category keeps
 its last good snapshot. Demo mode does not read this cache.
 
-The Gmail adapter uses GET only, up to eight messages per category.
+By default the Gmail adapter uses GET only, up to eight messages per category.
+
+### Optional actions
+
+Run with -login PATH -write to opt into Google's broader gmail.modify permission.
+With -live -write the supplied token must already have that permission.
+
+- a removes INBOX from the selected message immediately. It remains in All Mail.
+- d asks before moving one message to Trash. Press y to confirm or Esc to cancel.
+- No permanent delete or thread-wide operation. Drafts and trashed messages are excluded.
+- Actions wait for a successful response and are unavailable during synchronization.
+
 Inbox counts cover loaded messages. Other folders fetch their own pages of eight. Search filters the loaded view. No sending,
 marking read or loading external images by default. HTML-only messages show
 snippets unless a renderer is configured.

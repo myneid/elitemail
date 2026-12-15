@@ -48,8 +48,11 @@ func callback(state string, ch chan<- string) http.HandlerFunc {
 		fmt.Fprintln(w, "Return to EliteMail to check sign-in.")
 	}
 }
-func signIn(parent context.Context, path string) (gmail, error) {
+func signIn(parent context.Context, path string, write bool) (gmail, error) {
 	cfg, err := desktop(path)
+	if write {
+		cfg.Scopes = []string{"https://www.googleapis.com/auth/gmail.modify"}
+	}
 	if err != nil {
 		return gmail{}, err
 	}

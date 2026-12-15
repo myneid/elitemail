@@ -27,6 +27,7 @@ func run() error {
 	renderer := flag.String("renderer", "", "absolute path to trusted local HTML helper")
 	kitty := flag.Bool("kitty", false, "force Kitty graphics for HTML")
 	remote := flag.Bool("remote-images", false, "load remote images on opening a message")
+	write := flag.Bool("write", false, "enable archive and move-to-Trash controls (requires gmail.modify)")
 	flag.Parse()
 	var opts struct {
 		Hide bool `toml:"hide_sidebar"`
@@ -47,9 +48,9 @@ func run() error {
 	app.helper = *renderer
 	app.remote = *remote
 	if *live || *login != "" {
-		app.model = model{live: true}
+		app.model = model{live: true, writable: *write}
 		if *login != "" {
-			g, err := signIn(ctx, *login)
+			g, err := signIn(ctx, *login, *write)
 			if err != nil {
 				return err
 			}

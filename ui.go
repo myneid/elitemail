@@ -9,6 +9,7 @@ import (
 
 type model struct {
 	imageShowing bool
+	writable     bool
 	folderState
 	mail                          []message
 	tab, folder, pos, scroll      int
@@ -21,14 +22,14 @@ type model struct {
 
 func demo() model {
 	return model{mail: []message{
-		{"Maya Chen", "Postcards from the coast", "Hey,\n\nHere’s the sunset palette for the new cover. What do you think?\n\n  Clay     #E87964\n  Apricot  #FFCB86\n  Lagoon   #154A61\n\nMaya", 0, true, true, `<div style="padding:20px;background:#13304a;color:white;border-radius:14px"><b>STUDIO / 01</b><h1>Postcards from the coast</h1><div style="height:56px;background:linear-gradient(135deg,#e57766,#ffce83)"></div></div><p>Here’s the <a href="https://example.org/palette">sunset palette</a> for the new cover.</p>`},
-		{"Lou Martin", "Saturday on the trail", "Meet at the north trailhead at 7? I’ll bring the coffee.", 0, true, false, ""},
-		{"Nina Park", "Review notes · December", "The shorter intro works. Let’s use it.", 0, false, false, ""},
-		{"Photo Club", "Winter light", "Our next photo walk starts at the pier.", 1, true, false, ""},
-		{"Riders", "Weekend loop", "Sunday at 8. Meet outside the café.", 1, false, true, ""},
-		{"Bookshop", "Your order shipped", "Your books should arrive on Thursday.", 2, true, false, ""},
-		{"Calendar", "Design review", "Tomorrow at 2 pm.", 2, true, false, ""},
-		{"Terminal Club", "Images over SSH", "Which graphics protocol are you using?", 3, false, true, ""},
+		{"Maya Chen", "Postcards from the coast", "Hey,\n\nHere’s the sunset palette for the new cover. What do you think?\n\n  Clay     #E87964\n  Apricot  #FFCB86\n  Lagoon   #154A61\n\nMaya", 0, true, true, `<div style="padding:20px;background:#13304a;color:white;border-radius:14px"><b>STUDIO / 01</b><h1>Postcards from the coast</h1><div style="height:56px;background:linear-gradient(135deg,#e57766,#ffce83)"></div></div><p>Here’s the <a href="https://example.org/palette">sunset palette</a> for the new cover.</p>`, "", true, false, false},
+		{"Lou Martin", "Saturday on the trail", "Meet at the north trailhead at 7? I’ll bring the coffee.", 0, true, false, "", "", true, false, false},
+		{"Nina Park", "Review notes · December", "The shorter intro works. Let’s use it.", 0, false, false, "", "", true, false, false},
+		{"Photo Club", "Winter light", "Our next photo walk starts at the pier.", 1, true, false, "", "", true, false, false},
+		{"Riders", "Weekend loop", "Sunday at 8. Meet outside the café.", 1, false, true, "", "", true, false, false},
+		{"Bookshop", "Your order shipped", "Your books should arrive on Thursday.", 2, true, false, "", "", true, false, false},
+		{"Calendar", "Design review", "Tomorrow at 2 pm.", 2, true, false, "", "", true, false, false},
+		{"Terminal Club", "Images over SSH", "Which graphics protocol are you using?", 3, false, true, "", "", true, false, false},
 	}}
 }
 func (m model) visible() []message {
@@ -222,6 +223,9 @@ func (m *model) view(w, h int) string {
 		if m.search {
 			title += "▏"
 		}
+	}
+	if m.writable {
+		title = "WRITE · a archive  d trash  / " + strings.TrimPrefix(title, "READ ONLY   /   ")
 	}
 	var out strings.Builder
 	out.WriteString(cell("  EliteMail", 14, active) + cell("  "+title, w-14, "97;44") + "\r\n")

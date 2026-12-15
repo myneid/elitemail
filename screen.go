@@ -8,6 +8,7 @@ import (
 )
 
 type screen struct {
+	actionState
 	htmlState
 	model
 	w, h    int
@@ -29,6 +30,10 @@ func (s *screen) next() tea.Cmd {
 	}
 }
 func (s *screen) sync() tea.Cmd {
+	if s.busyAction || s.confirmID != "" {
+		s.deferredRefresh = true
+		return nil
+	}
 	if !s.live || s.updates != nil {
 		return nil
 	}
@@ -131,6 +136,7 @@ func (s *screen) View() tea.View {
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	s.drawHTML(&v)
+	s.actionFooter(&v)
 	return v
 }
 
