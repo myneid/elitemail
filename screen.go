@@ -8,6 +8,7 @@ import (
 )
 
 type screen struct {
+	privateAlerts bool
 	actionState
 	htmlState
 	model

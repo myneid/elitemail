@@ -96,7 +96,10 @@ accessible themes and signed distribution.
 
 While running in live mode, EliteMail checks Gmail history every 30 seconds
 (backing off on errors). Startup establishes a silent baseline. A batch of
-new incoming inbox messages triggers one generic OSC 7501 status notification,
+new incoming inbox messages triggers one OSC 7501 status notification,
 then clears only the EliteMail status. The terminal controls notification
-delivery. No direct relay, sender, subject, or message text is involved.
+delivery. Previews include sender and subject for up to three arrivals, newest first.
+Only headers are fetched for notifications, never message bodies. Previews may
+appear on a lock screen. Use -private-alerts to skip header lookups and emit
+only "New mail". The app never contacts a notification relay directly.
 Inside tmux, OSC forwarding requires passthrough and an attached terminal.

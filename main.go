@@ -28,6 +28,7 @@ func run() error {
 	kitty := flag.Bool("kitty", false, "force Kitty graphics for HTML")
 	remote := flag.Bool("remote-images", false, "load remote images on opening a message")
 	write := flag.Bool("write", false, "enable archive and move-to-Trash controls (requires gmail.modify)")
+	privateAlerts := flag.Bool("private-alerts", false, "use generic new-mail alerts without sender or subject")
 	flag.Parse()
 	var opts struct {
 		Hide bool `toml:"hide_sidebar"`
@@ -45,6 +46,7 @@ func run() error {
 	if *renderer != "" && !strings.HasPrefix(*renderer, "/") {
 		return fmt.Errorf("renderer needs an absolute path")
 	}
+	app.privateAlerts = *privateAlerts
 	app.helper = *renderer
 	app.remote = *remote
 	if *live || *login != "" {
