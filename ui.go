@@ -8,6 +8,7 @@ import (
 )
 
 type model struct {
+	replyID      string
 	imageShowing bool
 	writable     bool
 	folderState
@@ -22,33 +23,19 @@ type model struct {
 
 func demo() model {
 	return model{mail: []message{
-		{"Maya Chen", "Postcards from the coast", "Hey,\n\nHere’s the sunset palette for the new cover. What do you think?\n\n  Clay     #E87964\n  Apricot  #FFCB86\n  Lagoon   #154A61\n\nMaya", 0, true, true, `<div style="padding:20px;background:#13304a;color:white;border-radius:14px"><b>STUDIO / 01</b><h1>Postcards from the coast</h1><div style="height:56px;background:linear-gradient(135deg,#e57766,#ffce83)"></div></div><p>Here’s the <a href="https://example.org/palette">sunset palette</a> for the new cover.</p>`, "", true, false, false},
-		{"Lou Martin", "Saturday on the trail", "Meet at the north trailhead at 7? I’ll bring the coffee.", 0, true, false, "", "", true, false, false},
-		{"Nina Park", "Review notes · December", "The shorter intro works. Let’s use it.", 0, false, false, "", "", true, false, false},
-		{"Photo Club", "Winter light", "Our next photo walk starts at the pier.", 1, true, false, "", "", true, false, false},
-		{"Riders", "Weekend loop", "Sunday at 8. Meet outside the café.", 1, false, true, "", "", true, false, false},
-		{"Bookshop", "Your order shipped", "Your books should arrive on Thursday.", 2, true, false, "", "", true, false, false},
-		{"Calendar", "Design review", "Tomorrow at 2 pm.", 2, true, false, "", "", true, false, false},
-		{"Terminal Club", "Images over SSH", "Which graphics protocol are you using?", 3, false, true, "", "", true, false, false},
+		{threadMeta{}, "Maya Chen", "Postcards from the coast", "Hey,\n\nHere’s the sunset palette for the new cover. What do you think?\n\n  Clay     #E87964\n  Apricot  #FFCB86\n  Lagoon   #154A61\n\nMaya", 0, true, true, `<div style="padding:20px;background:#13304a;color:white;border-radius:14px"><b>STUDIO / 01</b><h1>Postcards from the coast</h1><div style="height:56px;background:linear-gradient(135deg,#e57766,#ffce83)"></div></div><p>Here’s the <a href="https://example.org/palette">sunset palette</a> for the new cover.</p>`, "", true, false, false},
+		{threadMeta{}, "Lou Martin", "Saturday on the trail", "Meet at the north trailhead at 7? I’ll bring the coffee.", 0, true, false, "", "", true, false, false},
+		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 1}, ID: "review1", From: "Nina Park", Subject: "Review notes · December", Body: "Could we shorten the intro?", Inbox: true},
+		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 2, Sent: true}, ID: "review2", From: "Me", Subject: "Re: Review notes · December", Body: "I cut the first paragraph. Better?"},
+		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 3}, ID: "review3", From: "Nina Park", Subject: "Re: Review notes · December", Body: "The shorter intro works. Let’s use it.", Inbox: true},
+		{threadMeta{}, "Photo Club", "Winter light", "Our next photo walk starts at the pier.", 1, true, false, "", "", true, false, false},
+		{threadMeta{}, "Riders", "Weekend loop", "Sunday at 8. Meet outside the café.", 1, false, true, "", "", true, false, false},
+		{threadMeta{}, "Bookshop", "Your order shipped", "Your books should arrive on Thursday.", 2, true, false, "", "", true, false, false},
+		{threadMeta{}, "Calendar", "Design review", "Tomorrow at 2 pm.", 2, true, false, "", "", true, false, false},
+		{threadMeta{}, "Terminal Club", "Images over SSH", "Which graphics protocol are you using?", 3, false, true, "", "", true, false, false},
 	}}
 }
-func (m model) visible() []message {
-	var out []message
-	src := m.mail
-	if m.live && m.folder > 0 {
-		src = m.pages[m.folder].mail
-	}
-	for _, v := range src {
-		if m.folder == 0 && v.Tab != m.tab || !m.live && (m.folder == 1 && !v.Star || m.folder == 2 && !v.Unread) {
-			continue
-		}
-		if m.query == "" || strings.Contains(strings.ToLower(v.Subject+" "+v.From+" "+v.Body), strings.ToLower(m.query)) {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-func (m *model) reset() { m.pos = 0; m.scroll = 0; m.reading = false; m.wide = false }
+func (m *model) reset() { m.replyID = ""; m.pos = 0; m.scroll = 0; m.reading = false; m.wide = false }
 func (m *model) key(k rune) bool {
 	if k == 3 {
 		return true
@@ -165,8 +152,12 @@ func (m *model) view(w, h int) string {
 	left, mid := m.columns(w)
 	right := w - left - mid
 	var lines []string
+	first, strip := 0, 0
+	if len(a) > 0 {
+		first, strip = m.strip(a[m.pos], h)
+	}
 	if right > 0 && len(a) > 0 && !m.imageShowing {
-		for _, p := range strings.Split(a[m.pos].Body, "\n") {
+		for _, p := range strings.Split(m.focused(a[m.pos]).Body, "\n") {
 			p = clean(p)
 			if p == "" {
 				lines = append(lines, "")
@@ -184,7 +175,7 @@ func (m *model) view(w, h int) string {
 			}
 		}
 	}
-	m.scroll = min(m.scroll, max(0, len(lines)-(h-6)))
+	m.scroll = min(m.scroll, max(0, len(lines)-(h-6-strip)))
 	title := "DEMO   /   Offline sample inbox"
 	if m.live {
 		title = "READ ONLY   /   Loaded counts   ·   r refresh"
@@ -229,13 +220,9 @@ func (m *model) view(w, h int) string {
 	}
 	var out strings.Builder
 	out.WriteString(cell("  EliteMail", 14, active) + cell("  "+title, w-14, "97;44") + "\r\n")
+	counts := m.unreadCounts()
 	for i, t := range tabs {
-		count := 0
-		for _, v := range m.mail {
-			if v.Tab == i && v.Unread {
-				count++
-			}
-		}
+		count := counts[i]
 		badge := fmt.Sprint(count)
 		if m.pending[i] {
 			badge = "…"
@@ -295,9 +282,9 @@ func (m *model) view(w, h int) string {
 			} else if i < len(a) {
 				v := a[i]
 				if y%2 == 1 {
-					s = "   " + v.From
+					s = "   " + v.participants()
 					if v.Unread {
-						s = " ● " + v.From
+						s = " ● " + v.participants()
 						style = "1;97"
 					}
 					if v.Star {
@@ -332,20 +319,31 @@ func (m *model) view(w, h int) string {
 		if right > 0 {
 			s, style := "", "37"
 			if len(a) > 0 {
-				v := a[m.pos]
-				switch y {
-				case 0:
+				thread := a[m.pos]
+				v := m.focused(thread)
+				switch {
+				case y > 0 && y <= strip:
+					s, style = m.replyHeader(thread, first+y-1)
+				case y == 0:
 					s = v.Subject
 					style = accent
-				case 1:
+				case y == strip+1:
 					s = v.From
+					if v.Date != "" {
+						s += "  ·  " + v.Date
+					}
 					style = "1;97"
-				case 2:
-					s = strings.Repeat("─", right-3)
-					style = muted
+				case y == strip+2:
+					if strip > 0 {
+						s = "[ older   ] newer  ·  click a reply"
+						style = accent
+					} else {
+						s = strings.Repeat("─", right-3)
+						style = muted
+					}
 				default:
-					i := m.scroll + y - 3
-					if i < len(lines) {
+					i := m.scroll + y - 3 - strip
+					if i >= 0 && i < len(lines) {
 						s = lines[i]
 					}
 				}

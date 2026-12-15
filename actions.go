@@ -89,7 +89,7 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 		id := s.confirmID
 		s.confirmID = ""
 		a := s.visible()
-		if k != "y" || s.pos >= len(a) || a[s.pos].ID != id {
+		if k != "y" || s.pos >= len(a) || s.focused(a[s.pos]).ID != id {
 			s.feedback = "Cancelled"
 			return true, s.resumeRefresh()
 		}
@@ -116,14 +116,14 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 	if s.pos >= len(a) {
 		return true, nil
 	}
-	m := a[s.pos]
+	m := s.focused(a[s.pos])
 	if m.ID == "" || m.Draft || m.Trashed {
 		s.feedback = "Unavailable for this message · r refresh"
 		return true, nil
 	}
 	if k == "d" {
 		s.confirmID = m.ID
-		s.feedback = "Trash? y yes · Esc cancel  " + m.Subject
+		s.feedback = "Trash? y yes · Esc cancel  " + m.From + " · " + m.Subject
 		return true, nil
 	}
 	if !trash && !m.Inbox {
@@ -147,15 +147,34 @@ func (s *screen) applyAction(r actionResult) {
 		s.feedback = "Moved to Trash"
 	}
 	var changed [4]bool
+	affected := map[string]bool{}
+	for i := range s.mail {
+		v := &s.mail[i]
+		if v.ID == r.id {
+			changed[v.Tab] = true
+			v.Inbox = false
+			if v.ThreadID != "" {
+				affected[v.ThreadID] = true
+			}
+		}
+	}
+	for _, v := range s.mail {
+		if v.Inbox {
+			delete(affected, v.ThreadID)
+		}
+	}
 	keep := s.mail[:0]
-	for _, m := range s.mail {
-		if m.ID == r.id {
-			changed[m.Tab] = true
+	for _, v := range s.mail {
+		if affected[v.ThreadID] || v.ID == r.id && (r.trash || v.ThreadID == "") {
+			changed[v.Tab] = true
 			continue
 		}
-		keep = append(keep, m)
+		keep = append(keep, v)
 	}
 	s.mail = keep
+	if r.trash {
+		s.replyID = ""
+	}
 	for tab, dirty := range changed {
 		if dirty && s.store != nil {
 			b := batch{tab: tab}

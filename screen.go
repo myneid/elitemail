@@ -49,6 +49,9 @@ func (s *screen) Init() tea.Cmd {
 	return tea.Batch(s.sync(), s.checkMail(""), func() tea.Msg { return s.reader.labels(s.ctx) })
 }
 func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if handled, cmd := s.threadInput(msg); handled {
+		return s, cmd
+	}
 	if handled, cmd := s.htmlAction(msg); handled {
 		return s, cmd
 	}

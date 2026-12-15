@@ -49,10 +49,6 @@ type folderResult struct {
 }
 
 func (g gmail) getFolder(ctx context.Context, f folderSpec, token string) folderPage {
-	var list struct {
-		Messages      []struct{ ID string }
-		NextPageToken string
-	}
 	args := url.Values{"maxResults": {"8"}}
 	if f.q != "" {
 		args.Set("q", f.q)
@@ -66,18 +62,7 @@ func (g gmail) getFolder(ctx context.Context, f folderSpec, token string) folder
 	if token != "" {
 		args.Set("pageToken", token)
 	}
-	if err := g.get(ctx, "?"+args.Encode(), &list); err != nil {
-		return folderPage{err: err}
-	}
-	p := folderPage{next: list.NextPageToken}
-	for _, v := range list.Messages {
-		var l letter
-		if err := g.get(ctx, "/"+url.PathEscape(v.ID)+"?format=full", &l); err != nil {
-			return folderPage{err: err}
-		}
-		p.mail = append(p.mail, l.parse(-1))
-	}
-	return p
+	return g.threadPage(ctx, args, -1)
 }
 
 type folderState struct {

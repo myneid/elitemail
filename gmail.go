@@ -18,6 +18,7 @@ import (
 var tabs = []string{"Primary", "Social", "Updates", "Forums"}
 
 type message struct {
+	threadMeta
 	From, Subject, Body   string
 	Tab                   int
 	Unread, Star          bool
@@ -52,14 +53,17 @@ func (p part) bodyFor(kind string) string {
 }
 
 type letter struct {
-	ID       string
-	Payload  part
-	LabelIds []string
-	Snippet  string
+	ThreadID, InternalDate string
+	ID                     string
+	Payload                part
+	LabelIds               []string
+	Snippet                string
 }
 
 func (l letter) parse(tab int) message {
 	m := message{ID: l.ID, Tab: tab, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text(), HTML: l.Payload.bodyFor("text/html")}
+	m.ThreadID = l.ThreadID
+	m.Timestamp = parseStamp(l.InternalDate)
 	if m.Body == "" {
 		m.Body = html.UnescapeString(l.Snippet) + "\n\n[Snippet only · no plain text part]"
 	}
@@ -70,6 +74,8 @@ func (l letter) parse(tab int) message {
 			if a, e := mail.ParseAddress(h.Value); e == nil && a.Name != "" {
 				m.From = a.Name
 			}
+		case "date":
+			m.Date = h.Value
 		case "subject":
 			m.Subject = h.Value
 		}
@@ -82,6 +88,10 @@ func (l letter) parse(tab int) message {
 			m.Trashed = true
 		case "DRAFT":
 			m.Draft = true
+		case "SENT":
+			m.Sent = true
+		case "SPAM":
+			m.Spam = true
 		case "STARRED":
 			m.Star = true
 		case "UNREAD":
@@ -132,18 +142,8 @@ type batch struct {
 
 func (g gmail) load(ctx context.Context, out chan<- batch) {
 	for i, tab := range tabs {
-		var list struct{ Messages []struct{ ID string } }
-		b := batch{tab: i}
-		b.err = g.get(ctx, "?maxResults=8&q="+url.QueryEscape("in:inbox category:"+strings.ToLower(tab)), &list)
-		if b.err == nil {
-			for _, ref := range list.Messages {
-				var l letter
-				if b.err = g.get(ctx, "/"+url.PathEscape(ref.ID)+"?format=full", &l); b.err != nil {
-					break
-				}
-				b.mail = append(b.mail, l.parse(i))
-			}
-		}
+		page := g.threadPage(ctx, url.Values{"maxResults": {"8"}, "q": {"in:inbox category:" + strings.ToLower(tab)}}, i)
+		b := batch{tab: i, mail: page.mail, err: page.err}
 		select {
 		case out <- b:
 		case <-ctx.Done():

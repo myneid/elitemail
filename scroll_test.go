@@ -55,14 +55,14 @@ func TestFolderSync(t *testing.T) {
 			t.Fatal("write")
 		}
 		q := r.URL.Query()
-		body := `{"messages":[{"id":"abc"}],"nextPageToken":"more"}`
+		body := `{"threads":[{"id":"abc"}],"nextPageToken":"more"}`
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/labels"):
 			body = `{"labels":[{"type":"system","name":"INBOX"},{"type":"user","name":"Team / New","id":"Label_1"}]}`
 		case strings.HasSuffix(r.URL.Path, "/abc"):
-			body = `{"snippet":"outside inbox"}`
+			body = `{"messages":[{"id":"abc","snippet":"outside inbox"}]}`
 		case q.Get("pageToken") == "more":
-			body = `{"messages":[]}`
+			body = `{"threads":[]}`
 		case q.Get("labelIds") == "Label_1":
 		case q.Get("q") == "-in:spam -in:trash":
 		default:

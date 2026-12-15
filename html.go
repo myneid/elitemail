@@ -158,10 +158,10 @@ func (s *screen) showPreview(p *preview) {
 func (s *screen) prepare() tea.Cmd {
 	a := s.visible()
 	left, mid := s.columns(s.w)
-	w, h := min(s.w-left-mid, 180), min(s.h-6, 72)
+	w, h := min(s.w-left-mid, 180), min(s.h-s.bodyY(s.h)-1, 72)
 	k := renderKey{}
-	if s.helper != "" && !s.plain && s.pos < len(a) && s.pos >= 0 && w >= 18 && h >= 4 && a[s.pos].HTML != "" {
-		k = renderKey{a[s.pos].HTML, w, h, s.wanted.page, s.remote && s.reading && hasRemote.MatchString(a[s.pos].HTML)}
+	if s.helper != "" && !s.plain && s.pos < len(a) && s.pos >= 0 && w >= 18 && h >= 4 && s.focused(a[s.pos]).HTML != "" {
+		k = renderKey{s.focused(a[s.pos]).HTML, w, h, s.wanted.page, s.remote && s.reading && hasRemote.MatchString(s.focused(a[s.pos]).HTML)}
 		if k.html != s.wanted.html || k.online != s.wanted.online || k.w != s.wanted.w || k.h != s.wanted.h {
 			k.page = 0
 		}
@@ -295,9 +295,10 @@ func (s *screen) htmlAction(msg tea.Msg) (bool, tea.Cmd) {
 	}
 	if p != nil && !p.failed {
 		left, mid := s.columns(s.w)
+		origin := s.bodyY(s.h)
 		switch x := msg.(type) {
 		case tea.MouseWheelMsg:
-			if x.X >= left+mid && x.Y >= 5 && x.Y < s.h-1 {
+			if x.X >= left+mid && x.Y >= origin && x.Y < s.h-1 {
 				if x.Button == tea.MouseWheelDown {
 					return true, s.turn(3)
 				}
@@ -306,13 +307,13 @@ func (s *screen) htmlAction(msg tea.Msg) (bool, tea.Cmd) {
 				}
 			}
 		case tea.MouseClickMsg:
-			if x.Button != tea.MouseLeft || x.Y < 5 || x.Y >= 5+p.key.h {
+			if x.Button != tea.MouseLeft || x.Y < origin || x.Y >= origin+p.key.h {
 				return false, nil
 			}
-			col, row := float64(x.X-left-mid), s.linkRow(p, x.Y-5)
+			col, row := float64(x.X-left-mid), s.linkRow(p, x.Y-origin)
 			for i, l := range p.links {
 				for _, b := range l.Boxes {
-					if col+1 > b[0] && col < b[2] && s.linkRow(p, x.Y-4) > b[1] && row < b[3] {
+					if col+1 > b[0] && col < b[2] && s.linkRow(p, x.Y-origin+1) > b[1] && row < b[3] {
 						s.selected = i + 1
 						s.offset = 0
 						return true, nil
@@ -338,8 +339,9 @@ func (s *screen) drawHTML(v *tea.View) {
 		pic := p.pic
 		pic.X = left + mid
 		pic.Height = s.heightFor(p)
-		pic.Y = 5 - s.top
-		clip := image.Rect(pic.X, 5, pic.X+p.key.w, 5+p.key.h)
+		origin := s.bodyY(s.h)
+		pic.Y = origin - s.top
+		clip := image.Rect(pic.X, origin, pic.X+p.key.w, origin+p.key.h)
 		pic.Clip = &clip
 		hint = fmt.Sprintf(" HTML %d/%d  l links (%d)  h text  w wide  ", p.key.page+1, p.last+1, len(p.links))
 		if s.reading {

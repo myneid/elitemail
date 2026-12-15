@@ -14,6 +14,14 @@ Use Go 1.26+ and run:
 Optional: make cross builds static Linux and native macOS binaries for amd64
 and arm64. Local binaries are unsigned; this is not a packaged release.
 
+## Conversations
+
+Gmail thread IDs group related replies into one row. A count appears beside
+the participants. The newest message opens first; click a collapsed header or
+use [ for older and ] for newer replies. Search includes earlier messages.
+Unread badges count loaded conversations, not individual replies. Archive and
+Trash target only the expanded message. Try “Review notes” in the offline demo.
+
 ## Keys
 
 - 1–4 or Tab: Primary, Social, Updates, Forums
@@ -48,7 +56,7 @@ lookup precede cache loading; this is not an offline login. After loading
 cached rows the app refreshes in the background. A failed category keeps
 its last good snapshot. Demo mode does not read this cache.
 
-By default the Gmail adapter uses GET only, up to eight messages per category.
+By default the Gmail adapter uses GET only, up to eight conversations per category.
 
 ### Optional actions
 
@@ -81,7 +89,7 @@ requests can reveal that you opened it. Use a helper that enforces this policy.
 
 ## Roadmap
 
-Threaded conversations, full mailbox search, bundled cross-platform HTML rendering,
+Full mailbox search, bundled cross-platform HTML rendering,
 accessible themes and signed distribution.
 
 ## New mail
