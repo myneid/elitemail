@@ -14,6 +14,7 @@ type model struct {
 	tab, folder, pos, scroll      int
 	hidden, reading, search, live bool
 	query                         string
+	cacheError, cached            bool
 	pending                       [4]bool
 	errors                        [4]error
 }
@@ -36,7 +37,7 @@ func (m model) visible() []message {
 		if m.folder == 0 && v.Tab != m.tab || m.folder == 1 && !v.Star || m.folder == 2 && !v.Unread {
 			continue
 		}
-		if strings.Contains(strings.ToLower(v.Subject+" "+v.From+" "+v.Body), strings.ToLower(m.query)) {
+		if m.query == "" || strings.Contains(strings.ToLower(v.Subject+" "+v.From+" "+v.Body), strings.ToLower(m.query)) {
 			out = append(out, v)
 		}
 	}
@@ -131,12 +132,15 @@ func split(s string, n int) (string, string, int) {
 	}
 	return s[:i], s[i:], w
 }
+
+var paint = func(style, text string) string { return text }
+
 func cell(s string, n int, style string) string {
 	if n <= 0 {
 		return ""
 	}
 	a, _, w := split(clean(s), n)
-	return "\x1b[" + style + "m" + a + strings.Repeat(" ", n-w) + "\x1b[0m"
+	return paint(style, a+strings.Repeat(" ", n-w))
 }
 
 const accent = "1;96"
@@ -145,19 +149,11 @@ const muted = "90"
 
 func (m *model) view(w, h int) string {
 	if w < 32 || h < 9 {
-		return "\x1b[H\x1b[2J" + cell("Resize to 32×9", w, "33")
+		return cell("Resize to 32×9", w, "33")
 	}
 	a := m.visible()
 	m.pos = max(0, min(m.pos, len(a)-1))
-	left, mid := 0, 0
-	if w >= 100 && !m.hidden {
-		left = 17
-	}
-	if w-left >= 69 {
-		mid = min(44, (w-left)*2/5)
-	} else if !m.reading {
-		mid = w - left
-	}
+	left, mid := m.columns(w)
 	right := w - left - mid
 	var lines []string
 	if right > 0 && len(a) > 0 {
@@ -179,10 +175,28 @@ func (m *model) view(w, h int) string {
 			}
 		}
 	}
-	m.scroll = min(m.scroll, max(0, len(lines)-(h-7)))
-	title := "DEMO"
+	m.scroll = min(m.scroll, max(0, len(lines)-(h-6)))
+	title := "DEMO   /   Offline sample inbox"
 	if m.live {
-		title = "READ ONLY · loaded counts"
+		title = "READ ONLY   /   Loaded counts   ·   r refresh"
+		for _, p := range m.pending {
+			if p {
+				title = "READ ONLY   /   Syncing…"
+				if m.cached {
+					title += "   ·   Cached inbox"
+				}
+				break
+			}
+		}
+		for _, err := range m.errors {
+			if err != nil {
+				title = "Refresh failed   ·   Showing available mail   ·   r retry"
+				break
+			}
+		}
+		if m.cacheError {
+			title = "Cache unavailable · memory only"
+		}
 	}
 	if m.search || m.query != "" {
 		title = "/ " + m.query
@@ -191,7 +205,7 @@ func (m *model) view(w, h int) string {
 		}
 	}
 	var out strings.Builder
-	out.WriteString("\x1b[H" + cell("  EliteMail", 14, active) + cell("  "+title, w-14, "97;44") + "\r\n")
+	out.WriteString(cell("  EliteMail", 14, active) + cell("  "+title, w-14, "97;44") + "\r\n")
 	for i, t := range tabs {
 		count := 0
 		for _, v := range m.mail {

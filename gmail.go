@@ -89,11 +89,16 @@ func newGmail(token string) gmail {
 	return gmail{&http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, token}
 }
 func (g gmail) get(ctx context.Context, path string, dst any) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://gmail.googleapis.com/gmail/v1/users/me/messages"+path, nil)
+	return g.request(ctx, "messages"+path, dst)
+}
+func (g gmail) request(ctx context.Context, path string, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://gmail.googleapis.com/gmail/v1/users/me/"+path, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+g.token)
+	if g.token != "" {
+		req.Header.Set("Authorization", "Bearer "+g.token)
+	}
 	r, err := g.client.Do(req)
 	if err != nil {
 		return errors.New("Gmail connection failed")

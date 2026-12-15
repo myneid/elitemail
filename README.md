@@ -17,9 +17,11 @@ and arm64. Local binaries are unsigned; this is not a packaged release.
 ## Keys
 
 - 1–4 or Tab: Primary, Social, Updates, Forums
-- j/k: select a message; Enter to read, j/k to scroll, Esc to return
+- j/k or arrow keys: select a message; Enter to read, j/k to scroll, Esc to return
 - b: toggle folders on wide screens; f: cycle Inbox, Starred, Unread, All loaded
 - /: filter the current view; Enter applies, Esc clears
+- Click a tab, folder or message to select it. Scroll over the list or reader.
+- r: refresh all four categories in live mode
 - q: quit outside search
 
 At fewer than 69 columns, Enter switches from list to reader.
@@ -27,17 +29,31 @@ Optional TOML: pass -config PATH with start_tab = 1 and hide_sidebar = false.
 
 ## Experimental Gmail reader
 
-With a short-lived Google OAuth access token scoped to gmail.readonly in
-ELITEMAIL_ACCESS_TOKEN, use ./bin/elitemail -live. Never paste credentials
-into issues, command-line arguments, or committed files. Unset the variable
-after use. There is no built-in sign-in or token refresh yet.
+Use a Google OAuth **Desktop** client JSON file kept outside the repository.
+On a computer with a browser, run:
 
-This uses Gmail GET requests only. It loads up to eight messages per category.
-Counts, filters and folders cover only loaded messages. No sending, marking read,
-local database or loading external images. Plain text is preferred; HTML-only
-mail shows a snippet. Demo and API tests use synthetic data.
+    ./bin/elitemail -login /path/to/desktop-client.json
+
+The app opens the system browser and receives the authorization code on a
+temporary loopback listener. Sign in on the same machine. The only requested
+scope is gmail.readonly. Tokens are kept in memory for this session only.
+For a headless host, an existing short-lived Gmail read-only OAuth token in
+ELITEMAIL_ACCESS_TOKEN also works with ./bin/elitemail -live. Avoid pasting
+credentials in shell history, screenshots or issue reports.
+
+By default live mode writes **unencrypted message bodies and metadata**
+to a per-account SQLite database under the OS user cache directory in
+elitemail/. Use -no-cache to skip disk reads and writes, including on shared
+machines. This does not erase previous cache files. Sign-in and a profile
+lookup precede cache loading; this is not an offline login. After loading
+cached rows the app refreshes in the background. A failed category keeps
+its last good snapshot. Demo mode does not read this cache.
+
+The Gmail adapter uses GET only, up to eight messages per category.
+Counts, search and folder filters only cover those messages. No sending,
+marking read or fetching external images. HTML-only messages show snippets.
 
 ## Roadmap
 
-Interactive OAuth, cached and threaded conversations, full mailbox search,
-HTML and link handling, mouse input, accessible themes and signed distribution.
+Threaded conversations, full mailbox search, optional HTML and link handling,
+accessible themes and signed distribution.

@@ -1,0 +1,72 @@
+package main
+
+func (m model) columns(w int) (left, mid int) {
+	if w >= 100 && !m.hidden {
+		left = 17
+	}
+	if w-left >= 69 {
+		mid = min(44, (w-left)*2/5)
+	} else if !m.reading {
+		mid = w - left
+	}
+	return
+}
+func (m *model) click(x, y, w, h int) {
+	if x < 0 || y < 0 || x >= w || y >= h-1 || w < 32 || h < 9 {
+		return
+	}
+	if y == 1 {
+		for i := range 4 {
+			if x < w*(i+1)/4 {
+				m.key(rune('1' + i))
+				return
+			}
+		}
+	}
+	if y < 2 {
+		return
+	}
+	left, mid := m.columns(w)
+	switch {
+	case x < left:
+		if y >= 3 && y < 3+len(folders) {
+			m.folder = y - 3
+			m.reset()
+		}
+	case x < left+mid:
+		if y < 3 {
+			return
+		}
+		i := max(0, m.pos-max(1, (h-4)/2)+1) + (y-3)/2
+		if i < len(m.visible()) {
+			m.pos = i
+			m.scroll = 0
+			m.reading = mid == w-left
+		}
+	default:
+		m.key(13)
+	}
+}
+func (m *model) apply(b batch) {
+	m.pending[b.tab] = false
+	m.errors[b.tab] = b.err
+	if b.err != nil {
+		return
+	}
+	var rows []message
+	for _, v := range m.mail {
+		if v.Tab < b.tab {
+			rows = append(rows, v)
+		}
+	}
+	rows = append(rows, b.mail...)
+	for _, v := range m.mail {
+		if v.Tab > b.tab {
+			rows = append(rows, v)
+		}
+	}
+	m.mail = rows
+	if m.folder != 0 || m.tab == b.tab {
+		m.scroll = 0
+	}
+}

@@ -1,12 +1,12 @@
 package main
 
 import (
-	"bufio"
+	tea "charm.land/bubbletea/v2"
 	"context"
 	"flag"
 	"fmt"
 	"github.com/BurntSushi/toml"
-	"golang.org/x/term"
+
 	"os"
 	"os/signal"
 	"syscall"
@@ -21,6 +21,8 @@ func main() {
 func run() error {
 	live := flag.Bool("live", false, "read Gmail with ELITEMAIL_ACCESS_TOKEN")
 	config := flag.String("config", "", "optional TOML settings file")
+	login := flag.String("login", "", "sign in with a Google Desktop OAuth JSON file")
+	noCache := flag.Bool("no-cache", false, "do not read or write the local mail cache")
 	flag.Parse()
 	var opts struct {
 		Hide bool `toml:"hide_sidebar"`
@@ -34,62 +36,37 @@ func run() error {
 	m := demo()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
-	updates := make(chan batch, 4)
-	token := os.Getenv("ELITEMAIL_ACCESS_TOKEN")
-	if *live {
-		if token == "" {
-			return fmt.Errorf("set ELITEMAIL_ACCESS_TOKEN to a Gmail read-only OAuth access token")
-		}
-		m = model{live: true, pending: [4]bool{true, true, true, true}}
-	}
-	m.hidden = opts.Hide
-	m.tab = max(0, min(3, opts.Tab-1))
-	if !term.IsTerminal(1) {
-		return fmt.Errorf("interactive terminal required")
-	}
-	old, e := term.MakeRaw(0)
-	if e != nil {
-		return e
-	}
-	defer term.Restore(0, old)
-	fmt.Print("\x1b[?1049h\x1b[?25l")
-	defer fmt.Print("\x1b[?25h\x1b[?1049l")
-	if *live {
-		go newGmail(token).load(ctx, updates)
-	}
-	resize := make(chan os.Signal, 1)
-	signal.Notify(resize, syscall.SIGWINCH)
-	defer signal.Stop(resize)
-	keys := make(chan rune)
-	go func() {
-		defer close(keys)
-		r := bufio.NewReader(os.Stdin)
-		for {
-			k, _, e := r.ReadRune()
-			if e != nil {
-				return
+	app := &screen{ctx: ctx, model: m}
+	if *live || *login != "" {
+		app.model = model{live: true}
+		if *login != "" {
+			g, err := signIn(ctx, *login)
+			if err != nil {
+				return err
 			}
-			keys <- k
-		}
-	}()
-	for {
-		w, h, e := term.GetSize(1)
-		if e != nil {
-			return e
-		}
-		fmt.Print(m.view(w, h))
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-resize:
-		case b := <-updates:
-			m.pending[b.tab] = false
-			m.errors[b.tab] = b.err
-			m.mail = append(m.mail, b.mail...)
-		case k, ok := <-keys:
-			if !ok || m.key(k) {
-				return nil
+			app.reader = g
+		} else {
+			token := os.Getenv("ELITEMAIL_ACCESS_TOKEN")
+			if token == "" {
+				return fmt.Errorf("use -login PATH or set ELITEMAIL_ACCESS_TOKEN")
 			}
+			app.reader = newGmail(token)
+		}
+		if !*noCache {
+			account, e := app.reader.account(ctx)
+			root, re := os.UserCacheDir()
+			if e == nil && re == nil {
+				app.store, e = openStore(root, account)
+			}
+			if app.store != nil {
+				defer app.store.db.Close()
+				e = app.store.restore(&app.model)
+			}
+			app.cacheError = e != nil || re != nil
 		}
 	}
+	app.hidden = opts.Hide
+	app.tab = max(0, min(3, opts.Tab-1))
+	_, err := tea.NewProgram(app, tea.WithContext(ctx)).Run()
+	return err
 }
