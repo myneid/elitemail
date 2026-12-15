@@ -43,7 +43,7 @@ On a computer with a browser, run:
     ./bin/elitemail -login /path/to/desktop-client.json
 
 The app opens the system browser and receives the authorization code on a
-temporary loopback listener. Sign in on the same machine. The default scope is gmail.readonly. Add -write to request gmail.modify instead. Tokens are kept in memory for this session only.
+temporary loopback listener. Sign in on the same machine. The default scope is gmail.readonly. Add -write to request gmail.modify instead. EliteMail saves only the refresh token in a private plaintext file (0600) under the OS user config directory in elitemail/sessions, separately per client path, client ID and scope. Protect this directory like a password. Use -reauth with -login to replace the saved login or switch accounts.
 For a headless host, an existing short-lived Gmail read-only OAuth token in
 ELITEMAIL_ACCESS_TOKEN also works with ./bin/elitemail -live. Avoid pasting
 credentials in shell history, screenshots or issue reports.

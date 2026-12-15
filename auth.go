@@ -48,13 +48,26 @@ func callback(state string, ch chan<- string) http.HandlerFunc {
 		fmt.Fprintln(w, "Return to EliteMail to check sign-in.")
 	}
 }
-func signIn(parent context.Context, path string, write bool) (gmail, error) {
+func signIn(parent context.Context, path string, write, reauth bool) (gmail, error) {
 	cfg, err := desktop(path)
 	if write {
 		cfg.Scopes = []string{"https://www.googleapis.com/auth/gmail.modify"}
 	}
 	if err != nil {
 		return gmail{}, err
+	}
+	file, err := sessionPath(cfg, path)
+	if err != nil {
+		return gmail{}, err
+	}
+	if !reauth {
+		t, err := resume(parent, cfg, file)
+		if err != nil {
+			return gmail{}, err
+		}
+		if t != nil {
+			return signedClient(parent, cfg, file, t), nil
+		}
 	}
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -66,7 +79,7 @@ func signIn(parent context.Context, path string, write bool) (gmail, error) {
 	srv := http.Server{Handler: callback(state, ch), ReadHeaderTimeout: 5 * time.Second}
 	defer srv.Close()
 	go srv.Serve(l)
-	url := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "select_account"))
+	url := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent select_account"))
 	open := "xdg-open"
 	if runtime.GOOS == "darwin" {
 		open = "open"
@@ -91,8 +104,9 @@ func signIn(parent context.Context, path string, write bool) (gmail, error) {
 		if err != nil {
 			return gmail{}, errors.New("Google OAuth exchange failed")
 		}
-		g := newGmail("")
-		g.client.Transport = &oauth2.Transport{Source: cfg.TokenSource(parent, token)}
-		return g, nil
+		if err := saveRefresh(file, token.RefreshToken); err != nil {
+			return gmail{}, err
+		}
+		return signedClient(parent, cfg, file, token), nil
 	}
 }
