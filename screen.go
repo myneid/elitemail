@@ -4,6 +4,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	lip "charm.land/lipgloss/v2"
 	"context"
+	"image"
 	"strings"
 )
 
@@ -140,6 +141,14 @@ func (s *screen) View() tea.View {
 	if s.draft != nil {
 		v := tea.NewView(s.draft.view(s.w, s.h, s.account, s.writable))
 		v.AltScreen = true
+		// Keep the Kitty upload alive while the editor covers the reader.
+		// An empty clip hides every placement without dropping the picture.
+		if p := s.current; p != nil && !p.failed {
+			pic := p.pic
+			pic.Height = s.heightFor(p)
+			pic.Clip = &image.Rectangle{}
+			v.Images = []tea.Image{pic}
+		}
 		return v
 	}
 	s.imageShowing = s.current != nil && !s.current.failed && !s.search

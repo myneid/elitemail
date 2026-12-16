@@ -28,9 +28,20 @@ func run() error {
 	renderer := flag.String("renderer", "", "absolute path to trusted local HTML helper")
 	kitty := flag.Bool("kitty", false, "force Kitty graphics for HTML")
 	remote := flag.Bool("remote-images", false, "load remote images on opening a message")
-	write := flag.Bool("write", false, "enable sending, archive and move-to-Trash controls (requires gmail.modify)")
+	write := flag.Bool("write", false, "enable sending, archive and Trash (default on with -login; -write=false for read-only)")
 	privateAlerts := flag.Bool("private-alerts", false, "use generic new-mail alerts without sender or subject")
 	flag.Parse()
+	if *login != "" {
+		explicit := false
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "write" {
+				explicit = true
+			}
+		})
+		if !explicit {
+			*write = true
+		}
+	}
 	var opts struct {
 		Hide bool `toml:"hide_sidebar"`
 		Tab  int  `toml:"start_tab"`

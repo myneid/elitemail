@@ -43,7 +43,7 @@ On a computer with a browser, run:
     ./bin/elitemail -login /path/to/desktop-client.json
 
 The app opens the system browser and receives the authorization code on a
-temporary loopback listener. Sign in on the same machine. The default scope is gmail.readonly. Add -write to request gmail.modify instead. EliteMail saves only the refresh token in a private plaintext file (0600) under the OS user config directory in elitemail/sessions, separately per client path, client ID and scope. Protect this directory like a password. Use -reauth with -login to replace the saved login or switch accounts.
+temporary loopback listener. Sign in on the same machine. Desktop login defaults to gmail.modify for sending, archive and Trash. Use -write=false for gmail.readonly. EliteMail saves only the refresh token in a private plaintext file (0600) under the OS user config directory in elitemail/sessions, separately per client path, client ID and scope. Protect this directory like a password. Use -reauth with -login to replace the saved login or switch accounts.
 For a headless host, an existing short-lived Gmail read-only OAuth token in
 ELITEMAIL_ACCESS_TOKEN also works with ./bin/elitemail -live. Avoid pasting
 credentials in shell history, screenshots or issue reports.
@@ -60,8 +60,8 @@ By default the Gmail adapter uses GET only, up to eight conversations per catego
 
 ### Optional actions
 
-Run with -login PATH -write to opt into Google's broader gmail.modify permission.
-With -live -write the supplied token must already have that permission.
+Run with -login PATH for write access. The first time, Google may ask for consent.
+Token-only -live stays read-only by default. With -live -write the supplied token must already have that permission.
 
 - a removes INBOX from the selected message immediately. It remains in All Mail.
 - d asks before moving one message to Trash. Press y to confirm or Esc to cancel.
@@ -113,6 +113,6 @@ excluding your signed-in address and duplicates. Check any aliases yourself.
 
 Tab / Shift+Tab moves between To, Cc, Subject and the plain-text body.
 Separate addresses with commas. Esc cancels; confirm with y to discard edits.
-Drafts live in memory only and are lost on exit. In live **-write** mode,
+Drafts live in memory only and are lost on exit. In writable sessions,
 Ctrl+S reviews the outgoing message, arrows scroll, Esc returns to editing,
 and **y** confirms sending. Changing the reply subject starts a new thread.
