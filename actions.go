@@ -13,18 +13,20 @@ import (
 )
 
 type actionState struct {
+	confirmThread               bool
 	confirmID, feedback         string
 	busyAction, deferredRefresh bool
 }
 type actionResult struct {
-	id    string
-	trash bool
-	err   error
+	thread bool
+	id     string
+	trash  bool
+	err    error
 }
 
 var validID = regexp.MustCompile("^[a-zA-Z0-9_-]+$")
 
-func (g gmail) change(ctx context.Context, id string, trash bool) error {
+func (g gmail) change(ctx context.Context, id string, thread, trash bool) error {
 	if !validID.MatchString(id) {
 		return errors.New("invalid message ID")
 	}
@@ -32,7 +34,11 @@ func (g gmail) change(ctx context.Context, id string, trash bool) error {
 	if trash {
 		op, body = "trash", ""
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://gmail.googleapis.com/gmail/v1/users/me/messages/"+id+"/"+op, strings.NewReader(body))
+	resource := "messages"
+	if thread {
+		resource = "threads"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://gmail.googleapis.com/gmail/v1/users/me/"+resource+"/"+id+"/"+op, strings.NewReader(body))
 	if err != nil {
 		return errors.New("invalid request")
 	}
@@ -51,11 +57,41 @@ func (g gmail) change(ctx context.Context, id string, trash bool) error {
 		return fmt.Errorf("Gmail HTTP %d · refresh to check", res.StatusCode)
 	}
 	var ack struct{ ID string }
-	if json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&ack) != nil || ack.ID != id {
+	if json.NewDecoder(io.LimitReader(res.Body, 12<<20)).Decode(&ack) != nil || ack.ID != id {
 		return errors.New("not confirmed · refresh to check")
 	}
 	return nil
 }
+func (m model) actionTarget(row message) (message, bool) {
+	v := m.focused(row)
+	if row.ThreadID == "" || m.replyID != "" && m.replyID == v.ID {
+		return v, false
+	}
+	v.ID = row.ThreadID
+	for _, part := range row.Members {
+		v.Inbox = v.Inbox || part.Inbox
+		v.Draft = v.Draft || part.Draft
+		v.Trashed = v.Trashed || part.Trashed
+	}
+	return v, true
+}
+func (r actionResult) matches(m message) bool {
+	if r.thread {
+		return m.ThreadID == r.id
+	}
+	return m.ID == r.id
+}
+
+const archiveButton = "[a Archive]"
+const trashButton = "[d Trash]"
+
+func buttonStart(w int) int {
+	if w < 45 {
+		return 2
+	}
+	return 16
+}
+
 func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 	if result, ok := msg.(actionResult); ok {
 		s.busyAction = false
@@ -70,6 +106,16 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 		switch msg.(type) {
 		case tea.MouseClickMsg, tea.MouseWheelMsg:
 			return true, nil
+		}
+	}
+	if c, ok := msg.(tea.MouseClickMsg); ok && c.Button == tea.MouseLeft && c.Y == 0 && s.live && s.writable && !s.search && s.selected == 0 && s.w >= 32 && s.h >= 9 {
+		off := c.X - buttonStart(s.w)
+		if off >= 0 && off < len(archiveButton) {
+			msg = tea.KeyPressMsg{Code: 'a', Text: "a"}
+		}
+		off -= len(archiveButton) + 1
+		if off >= 0 && off < len(trashButton) {
+			msg = tea.KeyPressMsg{Code: 'd', Text: "d"}
 		}
 	}
 	x, ok := msg.(tea.KeyPressMsg)
@@ -89,7 +135,12 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 		id := s.confirmID
 		s.confirmID = ""
 		a := s.visible()
-		if k != "y" || s.pos >= len(a) || s.focused(a[s.pos]).ID != id {
+		var target message
+		var whole bool
+		if s.pos < len(a) {
+			target, whole = s.actionTarget(a[s.pos])
+		}
+		if k != "y" || target.ID != id || whole != s.confirmThread || !s.live || !s.writable {
 			s.feedback = "Cancelled"
 			return true, s.resumeRefresh()
 		}
@@ -100,6 +151,12 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 		if !s.live || !s.writable {
 			s.feedback = "Read only · restart with -write"
 			return true, nil
+		}
+		for _, busy := range s.pending {
+			if busy {
+				s.feedback = "Loading mail · try again"
+				return true, nil
+			}
 		}
 		if s.updates != nil {
 			s.feedback = "Syncing · try again when finished"
@@ -116,14 +173,19 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 	if s.pos >= len(a) {
 		return true, nil
 	}
-	m := s.focused(a[s.pos])
+	m, whole := s.actionTarget(a[s.pos])
+	scope := "message"
+	if whole {
+		scope = "whole thread"
+	}
 	if m.ID == "" || m.Draft || m.Trashed {
-		s.feedback = "Unavailable for this message · R refresh"
+		s.feedback = "Unavailable for this " + scope + " · R refresh"
 		return true, nil
 	}
 	if k == "d" {
 		s.confirmID = m.ID
-		s.feedback = "Trash? y yes · Esc cancel  " + m.From + " · " + m.Subject
+		s.confirmThread = whole
+		s.feedback = "Trash " + scope + "? y yes · Esc cancel  " + m.Subject
 		return true, nil
 	}
 	if !trash && !m.Inbox {
@@ -132,7 +194,7 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 	}
 	s.busyAction = true
 	s.feedback = "Waiting for Gmail…"
-	return true, func() tea.Msg { return actionResult{m.ID, trash, s.reader.change(s.ctx, m.ID, trash)} }
+	return true, func() tea.Msg { return actionResult{whole, m.ID, trash, s.reader.change(s.ctx, m.ID, whole, trash)} }
 }
 func (s *screen) resumeRefresh() tea.Cmd {
 	if !s.deferredRefresh {
@@ -146,11 +208,17 @@ func (s *screen) applyAction(r actionResult) {
 	if r.trash {
 		s.feedback = "Moved to Trash"
 	}
+	if r.thread {
+		s.feedback = "Thread archived"
+		if r.trash {
+			s.feedback = "Thread moved to Trash"
+		}
+	}
 	var changed [4]bool
 	affected := map[string]bool{}
 	for i := range s.mail {
 		v := &s.mail[i]
-		if v.ID == r.id {
+		if r.matches(*v) {
 			changed[v.Tab] = true
 			v.Inbox = false
 			if v.ThreadID != "" {
@@ -165,7 +233,7 @@ func (s *screen) applyAction(r actionResult) {
 	}
 	keep := s.mail[:0]
 	for _, v := range s.mail {
-		if affected[v.ThreadID] || v.ID == r.id && (r.trash || v.ThreadID == "") {
+		if affected[v.ThreadID] || r.matches(v) && (r.trash || v.ThreadID == "") {
 			changed[v.Tab] = true
 			continue
 		}
@@ -195,8 +263,8 @@ func (s *screen) applyAction(r actionResult) {
 		}
 		rows := p.mail[:0]
 		for _, m := range p.mail {
-			if m.ID == r.id {
-				if r.trash {
+			if r.matches(m) {
+				if r.trash || r.thread && s.spec(idx).q == "in:inbox" {
 					continue
 				}
 				m.Inbox = false

@@ -20,7 +20,7 @@ Gmail thread IDs group related replies into one row. A count appears beside
 the participants. The newest message opens first; click a collapsed header or
 use [ for older and ] for newer replies. Search includes earlier messages.
 Unread badges count loaded conversations, not individual replies. Archive and
-Trash target only the expanded message. Try “Review notes” in the offline demo.
+Trash target the whole thread when you select a list row. Select an individual reply with a click or [ / ] to act on just that message. Click the list row again to return to thread mode. Try “Review notes” in the offline demo.
 
 ## Keys
 
@@ -63,9 +63,9 @@ By default the Gmail adapter uses GET only, up to eight conversations per catego
 Run with -login PATH for write access. The first time, Google may ask for consent.
 Token-only -live stays read-only by default. With -live -write the supplied token must already have that permission.
 
-- a removes INBOX from the selected message immediately. It remains in All Mail.
-- d asks before moving one message to Trash. Press y to confirm or Esc to cancel.
-- No permanent delete or thread-wide operation. Drafts and trashed messages are excluded.
+- a or the Archive button removes INBOX from the selection. Archived mail remains in All Mail.
+- d or the Trash button asks before moving the selected thread or message to Trash. Press y to confirm or Esc to cancel.
+- No permanent delete. Thread actions are blocked if a loaded member is a draft or trashed.
 - Actions wait for a successful response and are unavailable during synchronization.
 
 Inbox counts cover loaded messages. Other folders fetch their own pages of eight. Search filters the loaded view. No marking read or loading external images by default. HTML-only messages show

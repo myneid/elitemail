@@ -103,6 +103,7 @@ func (m *model) key(k rune) bool {
 		if m.reading {
 			m.scroll = max(0, m.scroll+delta)
 		} else {
+			m.replyID = ""
 			m.pos = max(0, min(len(m.visible())-1, m.pos+delta))
 			m.scroll = 0
 		}
@@ -220,10 +221,20 @@ func (m *model) view(w, h int) string {
 		}
 	}
 	if m.writable {
-		title = "WRITE · a archive  d trash  / " + strings.TrimPrefix(title, "READ ONLY   /   ")
+		scope := "Message"
+		if m.pos < len(a) {
+			if _, whole := m.actionTarget(a[m.pos]); whole {
+				scope = "Thread"
+			}
+		}
+		title = archiveButton + " " + trashButton + " " + scope + " / " + strings.TrimPrefix(title, "READ ONLY   /   ")
 	}
 	var out strings.Builder
-	out.WriteString(cell("  EliteMail", 14, active) + cell("  "+title, w-14, "97;44") + "\r\n")
+	if m.writable && buttonStart(w) == 2 {
+		out.WriteString(cell("  "+title, w, "97;44") + "\r\n")
+	} else {
+		out.WriteString(cell("  EliteMail", 14, active) + cell("  "+title, w-14, "97;44") + "\r\n")
+	}
 	counts := m.unreadCounts()
 	for i, t := range tabs {
 		count := counts[i]

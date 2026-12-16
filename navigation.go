@@ -47,6 +47,7 @@ func (m *model) click(x, y, w, h int) {
 		}
 		i := max(0, m.pos-max(1, (h-4)/2)+1) + (y-3)/2
 		if i < len(m.visible()) {
+			m.replyID = ""
 			m.pos = i
 			m.scroll = 0
 			m.reading = mid == w-left

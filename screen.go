@@ -122,6 +122,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if x.X >= left+mid {
 				s.scroll = max(0, s.scroll+delta*3)
 			} else {
+				s.replyID = ""
 				s.pos = max(0, min(len(s.visible())-1, s.pos+delta))
 				s.scroll = 0
 			}
