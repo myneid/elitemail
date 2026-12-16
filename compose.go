@@ -2,7 +2,9 @@ package main
 
 import (
 	tea "charm.land/bubbletea/v2"
+	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -24,6 +26,9 @@ func composeHint(reading bool) string {
 }
 
 type editor struct {
+	images                                [][]byte
+	token                                 string
+	deadline                              time.Time
 	title, thread, parent, refs, original string
 	fields                                [4]string
 	field, pos, scroll                    int
@@ -82,7 +87,18 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 		return true, nil
 	case tea.PasteMsg:
 		if !d.sending && !d.discard && d.review == nil {
-			d.insert(x.Content)
+			if strings.HasPrefix(x.Content, "BWOffer:") {
+				if d.token != "" && x.Content == "BWOffer:"+d.token && time.Now().Before(d.deadline) {
+					d.deadline = time.Now().Add(30 * time.Second)
+					return true, imageCommand("BWAccept=" + d.token)
+				}
+				return true, nil
+			}
+			if strings.HasPrefix(x.Content, "BWImage:") {
+				d.receiveImage(x.Content)
+			} else {
+				d.insert(x.Content)
+			}
 		}
 		return true, nil
 	}
@@ -124,6 +140,14 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 	d.status = ""
 	field := &d.fields[d.field]
 	switch k {
+	case "ctrl+o":
+		return true, d.requestImage()
+	case "ctrl+y":
+		if n := len(d.images); n > 0 {
+			d.images[n-1] = nil
+			d.images = d.images[:n-1]
+			d.status = "Removed last image"
+		}
 	case "ctrl+c", "esc":
 		if !d.dirty {
 			s.draft = nil
@@ -230,7 +254,7 @@ func (d *editor) view(w, h int, account string, write bool) string {
 		return cell("Resize to 32×6", w, active)
 	}
 	title := " " + d.title + " · " + account
-	hint := " Tab fields  Ctrl+S review  Esc cancel"
+	hint := " Ctrl+O image  Tab fields  Ctrl+S review  Esc cancel"
 	if !write {
 		hint = " Local only · Tab fields  Esc cancel · -write to send"
 	}
@@ -245,6 +269,9 @@ func (d *editor) view(w, h int, account string, write bool) string {
 		hint = " Send? y yes · Esc edit · ↑↓ scroll"
 	case d.sending:
 		hint = " Sending…"
+	}
+	if len(d.images) > 0 {
+		title = fmt.Sprintf(" %d PNG · ", len(d.images)) + title
 	}
 	rows := []string{}
 	cursor := 0

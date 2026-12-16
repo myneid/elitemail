@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/mail"
 	"regexp"
@@ -114,7 +115,7 @@ func (d editor) encode(me string) (outgoing, error) {
 	if clean(subject) != subject || len(subject) > 800 {
 		return outgoing{}, errors.New("Check subject")
 	}
-	if strings.TrimSpace(d.fields[3]) == "" {
+	if len(d.images) == 0 && strings.TrimSpace(d.fields[3]) == "" {
 		return outgoing{}, errors.New("Empty message")
 	}
 	var buf bytes.Buffer
@@ -134,12 +135,27 @@ func (d editor) encode(me string) (outgoing, error) {
 		}
 		fmt.Fprintf(&buf, "\r\n %s\r\n", d.parent)
 	}
-	buf.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n")
-	body := base64.StdEncoding.EncodeToString([]byte(strings.ReplaceAll(d.fields[3], "\n", "\r\n")))
-	for len(body) > 0 {
-		n := min(76, len(body))
-		buf.WriteString(body[:n] + "\r\n")
-		body = body[n:]
+	buf.WriteString("MIME-Version: 1.0\r\n")
+	boundary := ""
+	if len(d.images) > 0 {
+		boundary = multipart.NewWriter(&buf).Boundary()
+		fmt.Fprintf(&buf, "Content-Type: multipart/mixed; boundary=%q\r\n\r\n--%s\r\n", boundary, boundary)
+	}
+	writePart := func(headers string, data []byte) {
+		buf.WriteString(headers + "\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+		for len(data) > 0 {
+			n := min(57, len(data))
+			buf.WriteString(base64.StdEncoding.EncodeToString(data[:n]) + "\r\n")
+			data = data[n:]
+		}
+	}
+	writePart("Content-Type: text/plain; charset=UTF-8", []byte(strings.ReplaceAll(d.fields[3], "\n", "\r\n")))
+	for i, image := range d.images {
+		fmt.Fprintf(&buf, "--%s\r\n", boundary)
+		writePart(fmt.Sprintf("Content-Type: image/png\r\nContent-Disposition: attachment; filename=\"image-%d.png\"", i+1), image)
+	}
+	if boundary != "" {
+		fmt.Fprintf(&buf, "--%s--\r\n", boundary)
 	}
 	out.Raw = base64.RawURLEncoding.EncodeToString(buf.Bytes())
 	return out, nil
