@@ -26,6 +26,7 @@ func composeHint(reading bool) string {
 }
 
 type editor struct {
+	footer                                string
 	images                                [][]byte
 	token                                 string
 	deadline                              time.Time
@@ -55,6 +56,7 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 		s.feedback = ""
 		if k == "c" {
 			s.draft = &editor{title: "Compose"}
+			s.signDraft()
 			return true, nil
 		}
 		a := s.visible()
@@ -70,6 +72,8 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 		s.draft, err = replyDraft(s.focused(a[s.pos]), s.account, k == "A" || k == "enter")
 		if err != nil {
 			s.feedback = err.Error()
+		} else {
+			s.signDraft()
 		}
 		return true, nil
 	}
@@ -177,6 +181,9 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 		}
 		d.field = (d.field + step) % 4
 		d.pos = len(d.fields[d.field])
+		if d.field == 3 && strings.HasSuffix(d.fields[3], d.footer) {
+			d.pos -= len(d.footer)
+		}
 	case "up", "down":
 		start := strings.LastIndex((*field)[:d.pos], "\n") + 1
 		column := utf8.RuneCountInString((*field)[start:d.pos])

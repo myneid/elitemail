@@ -9,6 +9,9 @@ import (
 )
 
 type screen struct {
+	signature     string
+	sigFailed     bool
+	generation    int
 	account       string
 	draft         *editor
 	privateAlerts bool
@@ -41,6 +44,7 @@ func (s *screen) sync() tea.Cmd {
 	if !s.live || s.updates != nil {
 		return nil
 	}
+	s.generation++
 	s.pending = [4]bool{true, true, true, true}
 	s.updates = make(chan batch, 4)
 	go s.reader.load(s.ctx, s.updates)

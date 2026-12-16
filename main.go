@@ -78,6 +78,11 @@ func run() error {
 		}
 		account, e := app.reader.account(ctx)
 		app.account = account
+		if e == nil {
+			var sigErr error
+			app.signature, sigErr = app.reader.signature(ctx, account)
+			app.sigFailed = sigErr != nil
+		}
 		if !*noCache {
 			root, re := os.UserCacheDir()
 			if e == nil && re == nil {

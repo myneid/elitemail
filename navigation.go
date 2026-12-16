@@ -61,6 +61,7 @@ func (m *model) apply(b batch) {
 	if b.err != nil {
 		return
 	}
+	m.tokens[b.tab] = b.next
 	var rows []message
 	for _, v := range m.mail {
 		if v.Tab < b.tab {

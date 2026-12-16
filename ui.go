@@ -8,6 +8,7 @@ import (
 )
 
 type model struct {
+	tokens       [4]string
 	replyID      string
 	imageShowing bool
 	writable     bool
@@ -198,6 +199,9 @@ func (m *model) view(w, h int) string {
 			title = "Cache unavailable · memory only"
 		}
 	}
+	if m.live && m.folder == 0 && m.tokens[m.tab] != "" && !m.pending[m.tab] {
+		title = "n more · 0 combined inbox · " + title
+	}
 	if m.live && m.folder > 0 {
 		p := m.pages[m.folder]
 		title = m.spec(m.folder).name + "  ·  r refresh"
@@ -351,7 +355,7 @@ func (m *model) view(w, h int) string {
 			out.WriteString(cell(" "+s, right, style))
 		}
 	}
-	hint := " j/k mail  Enter read  / search  1–4 tabs  t tags  w wide  b sidebar  f folders  q quit"
+	hint := " j/k mail  Enter read  / search  0 inbox  1–4 tabs  t tags  w wide  b sidebar  f folders  q quit"
 	if m.reading {
 		hint = " j/k scroll  Esc back  q quit"
 	} else if m.search {

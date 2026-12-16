@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/mail"
-	"net/url"
 	"strings"
 	"time"
 )
@@ -146,15 +145,16 @@ func (g gmail) request(ctx context.Context, path string, dst any) error {
 }
 
 type batch struct {
+	next string
 	tab  int
 	mail []message
 	err  error
 }
 
 func (g gmail) load(ctx context.Context, out chan<- batch) {
-	for i, tab := range tabs {
-		page := g.threadPage(ctx, url.Values{"maxResults": {"8"}, "q": {"in:inbox category:" + strings.ToLower(tab)}}, i)
-		b := batch{tab: i, mail: page.mail, err: page.err}
+	for i := range tabs {
+		page := g.category(ctx, i, "")
+		b := batch{tab: i, next: page.next, mail: page.mail, err: page.err}
 		select {
 		case out <- b:
 		case <-ctx.Done():
