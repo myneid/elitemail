@@ -52,3 +52,48 @@ func TestSignatureAndInboxPaging(t *testing.T) {
 		t.Fatal("signature-only message")
 	}
 }
+
+func TestAutoPaging(t *testing.T) {
+	for _, folder := range []int{0, len(system) - 1} {
+		s := &screen{ctx: context.Background(), reader: newGmail("test"), w: 120, h: 32}
+		s.live = true
+		s.folder = folder
+		rows := make([]message, 9)
+		if folder == 0 {
+			s.apply(batch{next: "next", mail: rows})
+		} else {
+			s.pages = map[int]folderPage{folder: {next: "next", mail: rows}}
+		}
+		s.reader.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+			q := r.URL.Query()
+			if q.Get("maxResults") != "50" || q.Get("pageToken") != "next" {
+				t.Fatal(q)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"threads":[]}`))}, nil
+		})
+		down := tea.KeyPressMsg{Code: tea.KeyDown}
+		for range 2 {
+			if _, c := s.Update(down); c != nil {
+				t.Fatal("too soon")
+			}
+		}
+		if _, c := s.Update(tea.MouseWheelMsg{X: 90, Y: 8, Button: tea.MouseWheelDown}); c != nil || s.pos != 2 {
+			t.Fatal("reader scroll")
+		}
+		var input tea.Msg = down
+		if folder != 0 {
+			input = tea.MouseWheelMsg{X: 30, Y: 8, Button: tea.MouseWheelDown}
+		}
+		_, cmd := s.Update(input)
+		if cmd == nil || s.pos != 3 {
+			t.Fatal("missing prefetch", folder, s.pos)
+		}
+		if _, c := s.Update(down); c != nil {
+			t.Fatal("duplicate request")
+		}
+		s.Update(cmd())
+		if _, c := s.Update(down); c != nil || s.pos != 5 {
+			t.Fatal("past end")
+		}
+	}
+}

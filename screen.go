@@ -63,6 +63,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if handled, cmd := s.htmlAction(msg); handled {
 		return s, cmd
 	}
+	forward := false
 	switch x := msg.(type) {
 	case refreshDue:
 		return s, tea.Batch(refreshTimer(), s.autoRefresh())
@@ -75,6 +76,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.h = x.Height
 	case tea.KeyPressMsg:
 		k := x.String()
+		forward = !s.reading && !s.search && (k == "down" || x.Text == "j")
 		if k == "ctrl+c" {
 			return s, tea.Quit
 		}
@@ -122,6 +124,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if x.X >= left+mid {
 				s.scroll = max(0, s.scroll+delta*3)
 			} else {
+				forward = delta > 0
 				s.replyID = ""
 				s.pos = max(0, min(len(s.visible())-1, s.pos+delta))
 				s.scroll = 0
@@ -139,6 +142,9 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return s, s.prepare()
 		}
 		return s, tea.Batch(s.next(), s.prepare())
+	}
+	if forward {
+		return s, tea.Batch(s.prepare(), s.prefetchOlder())
 	}
 	return s, s.prepare()
 }

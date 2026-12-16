@@ -19,6 +19,9 @@ and arm64. Local binaries are unsigned; this is not a packaged release.
 Gmail thread IDs group related replies into one row. A count appears beside
 the participants. The newest message opens first; click a collapsed header or
 use [ for older and ] for newer replies. Search includes earlier messages.
+Live lists load up to 50 conversations per page. Scroll down or use j or Down
+to load more automatically near the bottom. Use n to page manually, including
+when filtering loaded mail.
 Unread badges count loaded conversations, not individual replies. Archive and
 Trash target the whole thread when you select a list row. Select an individual reply with a click or [ / ] to act on just that message. Click the list row again to return to thread mode. Try “Review notes” in the offline demo.
 

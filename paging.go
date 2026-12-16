@@ -8,7 +8,7 @@ import (
 )
 
 func (g gmail) category(ctx context.Context, i int, token string) folderPage {
-	args := url.Values{"maxResults": {"8"}, "q": {"in:inbox category:" + strings.ToLower(tabs[i])}}
+	args := url.Values{"maxResults": {threadPageSize}, "q": {"in:inbox category:" + strings.ToLower(tabs[i])}}
 	if token != "" {
 		args.Set("pageToken", token)
 	}
@@ -54,4 +54,22 @@ func (s *screen) appendOlder(x older) {
 			seen[m.ID] = true
 		}
 	}
+}
+
+const threadPageSize = "50"
+
+func (s *screen) prefetchOlder() tea.Cmd {
+	if !s.live || s.search || s.query != "" || s.selected != 0 || len(s.visible())-1-s.pos > 5 {
+		return nil
+	}
+	if s.folder == 0 {
+		if s.errors[s.tab] != nil {
+			return nil
+		}
+		return s.olderMail()
+	}
+	if s.pages[s.folder].err != nil {
+		return nil
+	}
+	return s.fetchFolder(false, true)
 }

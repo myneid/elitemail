@@ -50,7 +50,7 @@ type folderResult struct {
 }
 
 func (g gmail) getFolder(ctx context.Context, f folderSpec, token string) folderPage {
-	args := url.Values{"maxResults": {"8"}}
+	args := url.Values{"maxResults": {threadPageSize}}
 	if f.q != "" {
 		args.Set("q", f.q)
 	}
