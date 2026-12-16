@@ -28,7 +28,7 @@ func run() error {
 	renderer := flag.String("renderer", "", "absolute path to trusted local HTML helper")
 	kitty := flag.Bool("kitty", false, "force Kitty graphics for HTML")
 	remote := flag.Bool("remote-images", false, "load remote images on opening a message")
-	write := flag.Bool("write", false, "enable archive and move-to-Trash controls (requires gmail.modify)")
+	write := flag.Bool("write", false, "enable sending, archive and move-to-Trash controls (requires gmail.modify)")
 	privateAlerts := flag.Bool("private-alerts", false, "use generic new-mail alerts without sender or subject")
 	flag.Parse()
 	var opts struct {
@@ -65,8 +65,9 @@ func run() error {
 			}
 			app.reader = newGmail(token)
 		}
+		account, e := app.reader.account(ctx)
+		app.account = account
 		if !*noCache {
-			account, e := app.reader.account(ctx)
 			root, re := os.UserCacheDir()
 			if e == nil && re == nil {
 				app.store, e = openStore(root, account)

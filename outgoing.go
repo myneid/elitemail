@@ -1,0 +1,175 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/mail"
+	"regexp"
+	"strings"
+)
+
+type replyHeaders struct{ Sender, ReplyTo, To, Cc, MessageID, References string }
+
+func addresses(value string, seen map[string]bool) (string, error) {
+	if strings.TrimSpace(value) == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(value, "\r\n\x00") {
+		return "", errors.New("invalid address")
+	}
+	list, err := mail.ParseAddressList(value)
+	if err != nil {
+		return "", errors.New("invalid address")
+	}
+	var out []string
+	for _, a := range list {
+		key := strings.ToLower(a.Address)
+		if !seen[key] {
+			out = append(out, (&mail.Address{Address: a.Address}).String())
+			seen[key] = true
+		}
+	}
+	return strings.Join(out, ", "), nil
+}
+
+func replyDraft(m message, me string, all bool) (*editor, error) {
+	if m.Draft || m.Sender == "" {
+		return nil, errors.New("Reply unavailable · refresh mail first")
+	}
+	target := m.ReplyTo
+	if target == "" {
+		target = m.Sender
+	}
+	seen := map[string]bool{strings.ToLower(me): true}
+	to, err := addresses(target, seen)
+	if err != nil {
+		return nil, err
+	}
+	var cc string
+	if all || to == "" {
+		extra, e := addresses(m.To, seen)
+		if e != nil {
+			return nil, e
+		}
+		if to == "" {
+			to = extra
+		} else if extra != "" {
+			cc = extra
+		}
+	}
+	if all {
+		extra, e := addresses(m.Cc, seen)
+		if e != nil {
+			return nil, e
+		}
+		cc = appendHeader(cc, extra)
+	}
+	if to == "" {
+		to, cc = cc, ""
+	}
+	subject := clean(m.Subject)
+	if subject == "(no subject)" {
+		subject = ""
+	}
+	if !strings.HasPrefix(strings.ToLower(subject), "re:") {
+		subject = "Re: " + subject
+	}
+	title := "Reply"
+	if all {
+		title = "Reply All"
+	}
+	return &editor{title: title, fields: [4]string{to, cc, subject, ""}, field: 3, thread: m.ThreadID, parent: m.MessageID, refs: m.References, original: subject}, nil
+}
+
+var messageIDPattern = regexp.MustCompile(`^<[^<>\s\x00-\x1f\x7f]+>$`)
+
+type outgoing struct {
+	to, cc string
+	Raw    string `json:"raw"`
+	Thread string `json:"threadId,omitempty"`
+}
+
+func (d editor) encode(me string) (outgoing, error) {
+	seen := map[string]bool{}
+	to, err := addresses(d.fields[0], seen)
+	if err != nil || to == "" {
+		return outgoing{}, errors.New("Check To address")
+	}
+	cc, err := addresses(d.fields[1], seen)
+	if err != nil {
+		return outgoing{}, errors.New("Check Cc address")
+	}
+	from, err := addresses(me, map[string]bool{})
+	if err != nil || from == "" {
+		return outgoing{}, errors.New("Missing account · restart")
+	}
+	subject := d.fields[2]
+	if clean(subject) != subject || len(subject) > 800 {
+		return outgoing{}, errors.New("Check subject")
+	}
+	if strings.TrimSpace(d.fields[3]) == "" {
+		return outgoing{}, errors.New("Empty message")
+	}
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "From: %s\r\nTo: %s\r\n", from, strings.ReplaceAll(to, ", <", ",\r\n <"))
+	if cc != "" {
+		fmt.Fprintf(&buf, "Cc: %s\r\n", strings.ReplaceAll(cc, ", <", ",\r\n <"))
+	}
+	fmt.Fprintf(&buf, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", subject))
+	out := outgoing{to: to, cc: cc}
+	if subject == d.original && d.thread != "" && validID.MatchString(d.thread) && messageIDPattern.MatchString(d.parent) {
+		out.Thread = d.thread
+		fmt.Fprintf(&buf, "In-Reply-To: %s\r\nReferences:", d.parent)
+		for _, id := range strings.Fields(d.refs) {
+			if messageIDPattern.MatchString(id) && id != d.parent {
+				fmt.Fprintf(&buf, "\r\n %s", id)
+			}
+		}
+		fmt.Fprintf(&buf, "\r\n %s\r\n", d.parent)
+	}
+	buf.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+	body := base64.StdEncoding.EncodeToString([]byte(strings.ReplaceAll(d.fields[3], "\n", "\r\n")))
+	for len(body) > 0 {
+		n := min(76, len(body))
+		buf.WriteString(body[:n] + "\r\n")
+		body = body[n:]
+	}
+	out.Raw = base64.RawURLEncoding.EncodeToString(buf.Bytes())
+	return out, nil
+}
+
+func (g gmail) send(ctx context.Context, out outgoing) error {
+	body, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if g.token != "" {
+		req.Header.Set("Authorization", "Bearer "+g.token)
+	}
+	unknown := errors.New("Delivery uncertain · check Sent before retrying")
+	res, err := g.client.Do(req)
+	if err != nil {
+		return unknown
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 400 && res.StatusCode < 500 {
+		return fmt.Errorf("Gmail HTTP %d · draft retained", res.StatusCode)
+	}
+	var ack struct{ ID string }
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&ack) != nil || ack.ID == "" {
+		return unknown
+	}
+	return nil
+}

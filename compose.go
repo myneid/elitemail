@@ -1,0 +1,295 @@
+package main
+
+import (
+	tea "charm.land/bubbletea/v2"
+	"strings"
+	"unicode/utf8"
+)
+
+func appendHeader(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + ", " + b
+}
+
+func composeHint(reading bool) string {
+	if reading {
+		return " c compose  r reply  Enter all ·"
+	}
+	return " c compose  R reply  A all ·"
+}
+
+type editor struct {
+	title, thread, parent, refs, original string
+	fields                                [4]string
+	field, pos, scroll                    int
+	status                                string
+	discard, sending, dirty               bool
+	review                                *outgoing
+}
+type sentResult struct{ err error }
+
+func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
+	d := s.draft
+	key, pressed := msg.(tea.KeyPressMsg)
+	if d == nil {
+		if !pressed || s.busyAction || s.confirmID != "" || s.search || s.selected != 0 {
+			return false, nil
+		}
+		k := key.String()
+		if key.Text == "A" || key.Text == "R" {
+			k = key.Text
+		}
+		if k != "c" && k != "R" && k != "A" && !(s.reading && (k == "r" || k == "enter")) {
+			return false, nil
+		}
+		s.feedback = ""
+		if k == "c" {
+			s.draft = &editor{title: "Compose"}
+			return true, nil
+		}
+		a := s.visible()
+		if s.pos >= len(a) {
+			s.feedback = "Select a message first"
+			return true, nil
+		}
+		if s.account == "" {
+			s.feedback = "Account unavailable · restart to reply"
+			return true, nil
+		}
+		var err error
+		s.draft, err = replyDraft(s.focused(a[s.pos]), s.account, k == "A" || k == "enter")
+		if err != nil {
+			s.feedback = err.Error()
+		}
+		return true, nil
+	}
+	switch x := msg.(type) {
+	case sentResult:
+		if x.err != nil {
+			d.sending = false
+			d.status = x.err.Error()
+			return true, nil
+		}
+		s.draft = nil
+		s.feedback = "Sent"
+		return true, s.prepare()
+	case tea.MouseClickMsg, tea.MouseWheelMsg:
+		return true, nil
+	case tea.PasteMsg:
+		if !d.sending && !d.discard && d.review == nil {
+			d.insert(x.Content)
+		}
+		return true, nil
+	}
+	if !pressed {
+		return false, nil
+	}
+	if d.sending {
+		return true, nil
+	}
+	k := key.String()
+	if d.discard {
+		if k == "y" {
+			s.draft = nil
+			return true, s.prepare()
+		}
+		d.discard = false
+		return true, nil
+	}
+	if d.review != nil {
+		if k == "esc" {
+			d.review = nil
+			d.scroll = 0
+			return true, nil
+		}
+		if k == "up" || k == "k" {
+			d.scroll = max(0, d.scroll-1)
+		}
+		if k == "down" || k == "j" {
+			d.scroll++
+		}
+		if k == "y" && s.live && s.writable {
+			out := *d.review
+			d.review = nil
+			d.sending = true
+			return true, func() tea.Msg { return sentResult{s.reader.send(s.ctx, out)} }
+		}
+		return true, nil
+	}
+	d.status = ""
+	field := &d.fields[d.field]
+	switch k {
+	case "ctrl+c", "esc":
+		if !d.dirty {
+			s.draft = nil
+			return true, s.prepare()
+		}
+		d.discard = true
+	case "ctrl+s":
+		if !s.live || !s.writable {
+			d.status = "Read only · restart with -write to send"
+			break
+		}
+		out, err := d.encode(s.account)
+		if err != nil {
+			d.status = err.Error()
+			break
+		}
+		d.review = &out
+		d.scroll = 0
+	case "tab", "shift+tab", "enter":
+		if k == "enter" && d.field == 3 {
+			d.insert("\n")
+			break
+		}
+		step := 1
+		if k == "shift+tab" {
+			step = 3
+		}
+		d.field = (d.field + step) % 4
+		d.pos = len(d.fields[d.field])
+	case "up", "down":
+		start := strings.LastIndex((*field)[:d.pos], "\n") + 1
+		column := utf8.RuneCountInString((*field)[start:d.pos])
+		if k == "up" {
+			if start == 0 {
+				d.pos = 0
+				break
+			}
+			start = strings.LastIndex((*field)[:start-1], "\n") + 1
+		} else {
+			end := strings.Index((*field)[d.pos:], "\n")
+			if end < 0 {
+				d.pos = len(*field)
+				break
+			}
+			start = d.pos + end + 1
+		}
+		d.pos = start
+		for column > 0 && d.pos < len(*field) && (*field)[d.pos] != '\n' {
+			_, n := utf8.DecodeRuneInString((*field)[d.pos:])
+			d.pos += n
+			column--
+		}
+	case "home", "ctrl+a":
+		d.pos = strings.LastIndex((*field)[:d.pos], "\n") + 1
+	case "end", "ctrl+e":
+		n := strings.Index((*field)[d.pos:], "\n")
+		if n < 0 {
+			d.pos = len(*field)
+		} else {
+			d.pos += n
+		}
+	case "left", "backspace":
+		_, n := utf8.DecodeLastRuneInString((*field)[:d.pos])
+		if k == "backspace" && n > 0 {
+			*field = (*field)[:d.pos-n] + (*field)[d.pos:]
+			d.dirty = true
+		}
+		d.pos -= n
+	case "right", "delete":
+		_, n := utf8.DecodeRuneInString((*field)[d.pos:])
+		if k == "delete" {
+			*field = (*field)[:d.pos] + (*field)[d.pos+n:]
+			d.dirty = true
+		} else {
+			d.pos += n
+		}
+	default:
+		if key.Text != "" {
+			d.insert(key.Text)
+		}
+	}
+	return true, nil
+}
+
+func (d *editor) insert(text string) {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if d.field != 3 && strings.ContainsAny(text, "\r\n") {
+		d.status = "Headers must be one line"
+		return
+	}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = clean(line)
+	}
+	text = strings.Join(lines, "\n")
+	p := &d.fields[d.field]
+	*p = (*p)[:d.pos] + text + (*p)[d.pos:]
+	d.pos += len(text)
+	d.dirty = true
+}
+
+func (d *editor) view(w, h int, account string, write bool) string {
+	if w < 32 || h < 6 {
+		return cell("Resize to 32×6", w, active)
+	}
+	title := " " + d.title + " · " + account
+	hint := " Tab fields  Ctrl+S review  Esc cancel"
+	if !write {
+		hint = " Local only · Tab fields  Esc cancel · -write to send"
+	}
+	if d.status != "" {
+		hint = " " + d.status
+	}
+	switch {
+	case d.discard:
+		hint = " Discard draft? y yes · Esc back"
+	case d.review != nil:
+		title = " Review · " + account
+		hint = " Send? y yes · Esc edit · ↑↓ scroll"
+	case d.sending:
+		hint = " Sending…"
+	}
+	rows := []string{}
+	cursor := 0
+	for i, prefix := range []string{"To: ", "Cc: ", "Subject: ", ""} {
+		value := d.fields[i]
+		if d.review != nil {
+			if i == 0 {
+				value = d.review.to
+			}
+			if i == 1 {
+				value = d.review.cc
+			}
+		}
+		style := "37"
+		if i == d.field && d.review == nil && !d.sending {
+			style = accent
+			value = value[:d.pos] + "▏" + value[d.pos:]
+		}
+		if i == 3 {
+			rows = append(rows, cell(strings.Repeat("─", w), w, muted))
+		}
+		for _, line := range strings.Split(prefix+value, "\n") {
+			for {
+				part, rest, _ := split(line, w-2)
+				if strings.Contains(part, "▏") && i == d.field {
+					cursor = len(rows)
+				}
+				rows = append(rows, cell(" "+part, w, style))
+				if rest == "" || rest == line {
+					break
+				}
+				line = rest
+			}
+		}
+	}
+	size := h - 2
+	start := max(0, cursor-size+1)
+	if d.review != nil {
+		d.scroll = min(d.scroll, max(0, len(rows)-size))
+		start = d.scroll
+	}
+	result := []string{cell(title, w, active)}
+	result = append(result, rows[start:min(len(rows), start+size)]...)
+	for len(result) < h-1 {
+		result = append(result, "")
+	}
+	return strings.Join(append(result, cell(hint, w, active)), "\n")
+}

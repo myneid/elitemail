@@ -366,6 +366,9 @@ func (s *screen) drawHTML(v *tea.View) {
 	if s.notice != "" {
 		hint = s.notice
 	}
+	if s.selected == 0 && s.notice == "" {
+		hint = composeHint(s.reading) + hint
+	}
 	rows[s.h-1] = cell(hint, s.w, active)
 	v.Content = strings.Join(rows, "\n")
 }

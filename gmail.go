@@ -70,10 +70,21 @@ func (l letter) parse(tab int) message {
 	for _, h := range l.Payload.Headers {
 		switch strings.ToLower(h.Name) {
 		case "from":
+			m.Sender = h.Value
 			m.From = h.Value
 			if a, e := mail.ParseAddress(h.Value); e == nil && a.Name != "" {
 				m.From = a.Name
 			}
+		case "reply-to":
+			m.ReplyTo = h.Value
+		case "to":
+			m.To = appendHeader(m.To, h.Value)
+		case "cc":
+			m.Cc = appendHeader(m.Cc, h.Value)
+		case "message-id":
+			m.MessageID = strings.TrimSpace(h.Value)
+		case "references":
+			m.References = h.Value
 		case "date":
 			m.Date = h.Value
 		case "subject":

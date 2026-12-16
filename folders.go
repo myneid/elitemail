@@ -149,6 +149,9 @@ func (s *screen) fetchFolder(refresh, more bool) tea.Cmd {
 	return func() tea.Msg { return folderResult{i, more, s.reader.getFolder(s.ctx, f, token)} }
 }
 func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if handled, cmd := s.composeInput(msg); handled {
+		return s, cmd
+	}
 	if handled, cmd := s.actionInput(msg); handled {
 		return s, cmd
 	}

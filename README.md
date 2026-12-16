@@ -68,8 +68,7 @@ With -live -write the supplied token must already have that permission.
 - No permanent delete or thread-wide operation. Drafts and trashed messages are excluded.
 - Actions wait for a successful response and are unavailable during synchronization.
 
-Inbox counts cover loaded messages. Other folders fetch their own pages of eight. Search filters the loaded view. No sending,
-marking read or loading external images by default. HTML-only messages show
+Inbox counts cover loaded messages. Other folders fetch their own pages of eight. Search filters the loaded view. No marking read or loading external images by default. HTML-only messages show
 snippets unless a renderer is configured.
 
 ## Optional HTML preview
@@ -103,3 +102,17 @@ Only headers are fetched for notifications, never message bodies. Previews may
 appear on a lock screen. Use -private-alerts to skip header lookups and emit
 only "New mail". The app never contacts a notification relay directly.
 Inside tmux, OSC forwarding requires passthrough and an attached terminal.
+
+### Writing mail
+
+Press **c** to compose. From the list use **R** to reply or **A** to reply
+all (**r** still refreshes the list). While reading, **r** replies and
+**Enter** replies to all. Use **[** or **]** to select a message first.
+Reply honors Reply-To. Reply All adds the other To/Cc addresses in Cc,
+excluding your signed-in address and duplicates. Check any aliases yourself.
+
+Tab / Shift+Tab moves between To, Cc, Subject and the plain-text body.
+Separate addresses with commas. Esc cancels; confirm with y to discard edits.
+Drafts live in memory only and are lost on exit. In live **-write** mode,
+Ctrl+S reviews the outgoing message, arrows scroll, Esc returns to editing,
+and **y** confirms sending. Changing the reply subject starts a new thread.

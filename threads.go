@@ -11,6 +11,7 @@ import (
 )
 
 type threadMeta struct {
+	replyHeaders
 	ThreadID, Date string
 	Timestamp      int64
 	Sent, Spam     bool

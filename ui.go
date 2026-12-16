@@ -357,6 +357,9 @@ func (m *model) view(w, h int) string {
 	} else if m.search {
 		hint = " Enter apply  Esc clear"
 	}
+	if !m.search {
+		hint = composeHint(m.reading) + hint
+	}
 	out.WriteString("\r\n" + cell(hint, w, active))
 	return out.String()
 }

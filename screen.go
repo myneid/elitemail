@@ -8,6 +8,8 @@ import (
 )
 
 type screen struct {
+	account       string
+	draft         *editor
 	privateAlerts bool
 	actionState
 	htmlState
@@ -135,6 +137,11 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return s, s.prepare()
 }
 func (s *screen) View() tea.View {
+	if s.draft != nil {
+		v := tea.NewView(s.draft.view(s.w, s.h, s.account, s.writable))
+		v.AltScreen = true
+		return v
+	}
 	s.imageShowing = s.current != nil && !s.current.failed && !s.search
 	v := tea.NewView(strings.ReplaceAll(s.view(s.w, s.h), "\r\n", "\n"))
 	v.AltScreen = true
