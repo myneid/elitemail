@@ -179,7 +179,7 @@ func (m *model) view(w, h int) string {
 	m.scroll = min(m.scroll, max(0, len(lines)-(h-6-strip)))
 	title := "DEMO   /   Offline sample inbox"
 	if m.live {
-		title = "READ ONLY   /   Loaded counts   ·   r refresh"
+		title = "READ ONLY   /   Loaded counts   ·   R refresh"
 		for _, p := range m.pending {
 			if p {
 				title = "READ ONLY   /   Syncing…"
@@ -191,7 +191,7 @@ func (m *model) view(w, h int) string {
 		}
 		for _, err := range m.errors {
 			if err != nil {
-				title = "Refresh failed   ·   Showing available mail   ·   r retry"
+				title = "Refresh failed   ·   Showing available mail   ·   R retry"
 				break
 			}
 		}
@@ -204,7 +204,7 @@ func (m *model) view(w, h int) string {
 	}
 	if m.live && m.folder > 0 {
 		p := m.pages[m.folder]
-		title = m.spec(m.folder).name + "  ·  r refresh"
+		title = m.spec(m.folder).name + "  ·  R refresh"
 		if p.busy {
 			title += "  ·  Loading…"
 		} else if p.err != nil {
@@ -310,7 +310,7 @@ func (m *model) view(w, h int) string {
 					if m.pages[m.folder].busy {
 						s = " Loading…"
 					} else if m.pages[m.folder].err != nil {
-						s = " Load failed · r retry"
+						s = " Load failed · R retry"
 					}
 				} else if m.pending[m.tab] {
 					s = " Loading…"

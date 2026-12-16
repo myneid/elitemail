@@ -118,7 +118,7 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 	}
 	m := s.focused(a[s.pos])
 	if m.ID == "" || m.Draft || m.Trashed {
-		s.feedback = "Unavailable for this message · r refresh"
+		s.feedback = "Unavailable for this message · R refresh"
 		return true, nil
 	}
 	if k == "d" {

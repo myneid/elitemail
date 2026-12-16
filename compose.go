@@ -20,12 +20,14 @@ func appendHeader(a, b string) string {
 
 func composeHint(reading bool) string {
 	if reading {
-		return " c compose  r reply  Enter all ·"
+		return " r reply all  R refresh  c compose ·"
 	}
-	return " c compose  R reply  A all ·"
+	return " r reply all  R refresh  c compose ·"
 }
 
 type editor struct {
+	alternate                             *[2]string
+	all                                   bool
 	footer                                string
 	images                                [][]byte
 	token                                 string
@@ -47,10 +49,10 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 			return false, nil
 		}
 		k := key.String()
-		if key.Text == "A" || key.Text == "R" {
+		if key.Text == "A" || key.Text == "r" {
 			k = key.Text
 		}
-		if k != "c" && k != "R" && k != "A" && !(s.reading && (k == "r" || k == "enter")) {
+		if k != "c" && k != "r" && k != "A" && !(s.reading && k == "enter") {
 			return false, nil
 		}
 		s.feedback = ""
@@ -69,7 +71,15 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 			return true, nil
 		}
 		var err error
-		s.draft, err = replyDraft(s.focused(a[s.pos]), s.account, k == "A" || k == "enter")
+		source := s.focused(a[s.pos])
+		s.draft, err = replyDraft(source, s.account, true)
+		if err == nil {
+			single, e := replyDraft(source, s.account, false)
+			if e == nil && single.fields[0] != "" {
+				s.draft.all = true
+				s.draft.alternate = &[2]string{single.fields[0], single.fields[1]}
+			}
+		}
 		if err != nil {
 			s.feedback = err.Error()
 		} else {
@@ -144,6 +154,19 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 	d.status = ""
 	field := &d.fields[d.field]
 	switch k {
+	case "ctrl+r":
+		if d.alternate != nil {
+			d.fields[0], d.alternate[0] = d.alternate[0], d.fields[0]
+			d.fields[1], d.alternate[1] = d.alternate[1], d.fields[1]
+			d.all = !d.all
+			d.title = "Reply"
+			if d.all {
+				d.title = "Reply All"
+			}
+			if d.field < 2 {
+				d.pos = len(d.fields[d.field])
+			}
+		}
 	case "ctrl+o":
 		return true, d.requestImage()
 	case "ctrl+y":
@@ -264,6 +287,13 @@ func (d *editor) view(w, h int, account string, write bool) string {
 	hint := " Ctrl+O image  Tab fields  Ctrl+S review  Esc cancel"
 	if !write {
 		hint = " Local only · Tab fields  Esc cancel · -write to send"
+	}
+	if d.alternate != nil {
+		toggle := "Ctrl+R reply only"
+		if !d.all {
+			toggle = "Ctrl+R reply all"
+		}
+		title = " " + d.title + " · " + toggle + " · " + account
 	}
 	if d.status != "" {
 		hint = " " + d.status

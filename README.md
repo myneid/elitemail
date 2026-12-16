@@ -29,7 +29,7 @@ Trash target only the expanded message. Try “Review notes” in the offline de
 - b: toggle folders on wide screens; f: cycle folders. Live mode includes All Mail, Sent, Trash and custom Gmail labels. Click All Tags or press t to expand custom labels. Scroll over the sidebar to reveal more. Press w for a full-width reader; Esc returns to the list.
 - /: filter the current view; Enter applies, Esc clears
 - Click a tab, folder or message to select it. Scroll over the list or reader.
-- r: refresh categories or the selected folder; n: next folder page
+- R: refresh categories or the selected folder; n: next page; 0: combined Inbox. New mail checks run every 30 seconds. Lists also refresh every five minutes when at the top and not reading, searching or editing.
 - q: quit outside search
 
 At fewer than 69 columns, Enter switches from list to reader.
@@ -105,9 +105,9 @@ Inside tmux, OSC forwarding requires passthrough and an attached terminal.
 
 ### Writing mail
 
-Press **c** to compose. From the list use **R** to reply or **A** to reply
-all (**r** still refreshes the list). While reading, **r** replies and
-**Enter** replies to all. Use **[** or **]** to select a message first.
+Press **c** to compose. Press **r** in the list or reader to start Reply All.
+**Ctrl+R** toggles between Reply and Reply All while editing. Each mode
+remembers its own To/Cc edits. **Enter** in the reader also starts Reply All. Use **[** or **]** to select a message first.
 Reply honors Reply-To. Reply All adds the other To/Cc addresses in Cc,
 excluding your signed-in address and duplicates. Check any aliases yourself.
 

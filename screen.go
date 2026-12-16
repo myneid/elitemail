@@ -54,7 +54,7 @@ func (s *screen) Init() tea.Cmd {
 	if !s.live {
 		return nil
 	}
-	return tea.Batch(s.sync(), s.checkMail(""), func() tea.Msg { return s.reader.labels(s.ctx) })
+	return tea.Batch(refreshTimer(), s.sync(), s.checkMail(""), func() tea.Msg { return s.reader.labels(s.ctx) })
 }
 func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if handled, cmd := s.threadInput(msg); handled {
@@ -64,6 +64,8 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return s, cmd
 	}
 	switch x := msg.(type) {
+	case refreshDue:
+		return s, tea.Batch(refreshTimer(), s.autoRefresh())
 	case checkDue:
 		return s, s.checkMail(string(x))
 	case mailCheck:
@@ -76,9 +78,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "ctrl+c" {
 			return s, tea.Quit
 		}
-		if k == "r" && !s.search {
-			return s, s.sync()
-		}
+
 		switch k {
 		case "up", "down":
 			if !s.search {

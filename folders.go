@@ -194,7 +194,11 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyPressMsg:
 		if !s.search && s.selected == 0 {
-			switch x.String() {
+			k := x.String()
+			if x.Text == "R" {
+				k = "R"
+			}
+			switch k {
 			case "t":
 				if s.live {
 					s.toggleTags(s.h)
@@ -209,10 +213,11 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					s.reading = true
 				}
 				return s, s.prepare()
-			case "r":
+			case "R", "shift+r":
 				if s.live && s.folder > 0 {
 					return s, s.fetchFolder(true, false)
 				}
+				return s, s.sync()
 			case "0":
 				if s.live {
 					s.folder = len(system) - 1

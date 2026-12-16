@@ -104,7 +104,7 @@ func (s *screen) afterCheck(x mailCheck) tea.Cmd {
 	if !x.arrived || x.err != nil {
 		return next
 	}
-	return tea.Batch(next, tea.Raw(mailBell(os.Getenv("TMUX") != "", x.preview)), s.sync())
+	return tea.Batch(next, tea.Raw(mailBell(os.Getenv("TMUX") != "", x.preview)), s.autoRefresh())
 }
 
 // Strip terminal controls, bidi overrides and line breaks before base64 encoding.
@@ -174,4 +174,19 @@ func (g gmail) notificationText(parent context.Context, ids []string) string {
 		lines = append(lines, fmt.Sprintf("+%d more", extra))
 	}
 	return strings.Join(lines, "  •  ")
+}
+
+type refreshDue struct{}
+
+func refreshTimer() tea.Cmd {
+	return tea.Tick(5*time.Minute, func(time.Time) tea.Msg { return refreshDue{} })
+}
+func (s *screen) autoRefresh() tea.Cmd {
+	if !s.live || s.draft != nil || s.search || s.query != "" || s.reading || s.pos != 0 || s.selected != 0 || s.busyAction || s.confirmID != "" {
+		return nil
+	}
+	if s.folder != 0 {
+		return s.fetchFolder(true, false)
+	}
+	return s.sync()
 }
