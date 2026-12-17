@@ -52,3 +52,15 @@ func TestAspect(t *testing.T) {
 		t.Fatal("back")
 	}
 }
+
+func TestBodyURLGutters(t *testing.T) {
+	m := model{reading: true, mail: []message{{Inbox: true, Body: "See https://example.org/" + strings.Repeat("x", 300) + "?q=1"}}}
+	v := m.view(100, 24)
+	if n := strings.Count(v, "↩"); n < 2 || n != strings.Count(v, "↪") || !strings.Contains(v, "?q=1") {
+		t.Fatal("missing continuation markers")
+	}
+	m.mail[0].Body = strings.Repeat("word ", 80)
+	if strings.ContainsAny(m.view(100, 24), "↩↪") {
+		t.Fatal("marked prose")
+	}
+}

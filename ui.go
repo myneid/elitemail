@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/rivo/uniseg"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -116,6 +117,9 @@ func clean(s string) string {
 		return r
 	}, s)
 }
+
+var bodyURL = regexp.MustCompile(`(https?://|ftp://|mailto:|www[.])[^[:space:]<>"]*`)
+
 func split(s string, n int) (string, string, int) {
 	g := uniseg.NewGraphemes(s)
 	w, i := 0, 0
@@ -152,6 +156,7 @@ func (m *model) view(w, h int) string {
 	left, mid := m.columns(w)
 	right := w - left - mid
 	var lines []string
+	continued := make(map[int]bool)
 	first, strip := 0, 0
 	if len(a) > 0 {
 		first, strip = m.strip(a[m.pos], h)
@@ -162,8 +167,18 @@ func (m *model) view(w, h int) string {
 			if p == "" {
 				lines = append(lines, "")
 			}
+			links := bodyURL.FindAllStringIndex(p, -1)
+			consumed := 0
 			for p != "" {
 				s, rest, _ := split(p, right-3)
+				consumed += len(s)
+				for len(links) > 0 && links[0][1] <= consumed {
+					links = links[1:]
+				}
+				if len(links) > 0 && links[0][0] < consumed {
+					s += "↩"
+					continued[len(lines)+1] = true
+				}
 				lines = append(lines, s)
 				p = rest
 				if len(lines) >= 4000 {
@@ -317,6 +332,7 @@ func (m *model) view(w, h int) string {
 			out.WriteString(cell(s, mid-1, style) + cell("│", 1, muted))
 		}
 		if right > 0 {
+			prefix := " "
 			s, style := "", "37"
 			if len(a) > 0 {
 				thread := a[m.pos]
@@ -345,10 +361,13 @@ func (m *model) view(w, h int) string {
 					i := m.scroll + y - 3 - strip
 					if i >= 0 && i < len(lines) {
 						s = lines[i]
+						if continued[i] {
+							prefix = "↪"
+						}
 					}
 				}
 			}
-			out.WriteString(cell(" "+s, right, style))
+			out.WriteString(cell(prefix+s, right, style))
 		}
 	}
 	hint := " j/k mail  Enter read  / search  1–4 tabs  t tags  w wide  b sidebar  f folders  q quit"
