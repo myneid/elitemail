@@ -1,0 +1,29 @@
+#!/opt/homebrew/bin/python3
+"""Persistent local-only EliteMail preview bridge. One JSON line per frame."""
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.expanduser("~/dev/posttab"))
+import richmail
+import maillinks
+
+def render(engine, request):
+    raw, width, height, page = request
+    urls = []
+    document = richmail.document(raw, remote=False, urls=urls)
+    frame = [document, width * 9, height * 18, page]
+    engine.stdin.write(json.dumps(frame) + "\n")
+    engine.stdin.flush()
+    meta, png = json.loads(engine.stdout.readline())
+    index, last, offset, rows, boxes = meta
+    links = maillinks.visible(urls, boxes, offset, width, rows)
+    return dict(Page=index, Last=last, Rows=rows, PNG=png, Loaded=0,
+                Links=[dict(URL=u, Label=l, Boxes=b) for u, l, b in links])
+
+path = os.path.join(os.path.dirname(__file__), "preview-webkit")
+with subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                      text=True, encoding="utf-8") as engine:
+    for line in sys.stdin:
+        print(json.dumps(render(engine, json.loads(line))), flush=True)

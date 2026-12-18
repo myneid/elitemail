@@ -37,6 +37,8 @@ type preview struct {
 	serial       int
 }
 type htmlState struct {
+	worker           *previewWorker
+	previewCtx       context.Context
 	helper           string
 	plain, remote    bool
 	current          *preview
@@ -59,13 +61,6 @@ func renderPage(ctx context.Context, helper string, k renderKey) *preview {
 	p := &preview{key: k, failed: true}
 	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
-	if k.page == 0 && !k.online {
-		select {
-		case <-ctx.Done():
-			return p
-		case <-time.After(75 * time.Millisecond):
-		}
-	}
 	flag := "0"
 	if k.online {
 		flag = "1"
@@ -76,6 +71,10 @@ func renderPage(ctx context.Context, helper string, k renderKey) *preview {
 	if err != nil {
 		return p
 	}
+	return decodePreview(k, data)
+}
+func decodePreview(k renderKey, data []byte) *preview {
+	p := &preview{key: k, failed: true}
 	var f struct {
 		Page, Last, Loaded, Rows int
 		PNG                      []byte
@@ -116,19 +115,31 @@ func (s *screen) requestPreview(k renderKey, back bool) tea.Cmd {
 		s.current = nil
 		s.top = 0
 	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.cancel, s.previewCtx = cancel, ctx
 	if k.html == "" {
-		return nil
+		return s.neighbors()
 	}
-	for _, p := range s.recent {
-		if p.key == k {
-			s.showPreview(p)
+	if p := s.cachedPreview(k); p != nil {
+		s.remember(p)
+		s.showPreview(p)
+		return s.neighbors()
+	}
+	path, worker := s.helper, s.worker
+	return func() tea.Msg {
+		var p *preview
+		if worker != nil && !k.online {
+			p = worker.frame(ctx, k)
+		}
+		if ctx.Err() != nil {
 			return nil
 		}
+		if p == nil {
+			p = renderPage(ctx, path, k)
+		}
+		p.serial = seq
+		return p
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.cancel = cancel
-	path := s.helper
-	return func() tea.Msg { p := renderPage(ctx, path, k); p.serial = seq; return p }
 }
 
 // Keep the display width fixed. Only round the vertical span to whole cells;
@@ -201,21 +212,20 @@ func (s *screen) htmlAction(msg tea.Msg) (bool, tea.Cmd) {
 		}
 		return true, nil
 	}
+	if r, ok := msg.(warmed); ok {
+		if r.seq == s.serial && r.p != nil {
+			s.remember(r.p)
+			return true, s.warm(r.rest)
+		}
+		return true, nil
+	}
 	if r, ok := msg.(*preview); ok {
 		if r.key == s.wanted && r.serial == s.serial {
-			if !r.failed {
-				s.recent = append([]*preview{r}, s.recent...)
-				bytes := 0
-				for i, v := range s.recent {
-					b := v.pic.Image.Bounds()
-					bytes += b.Dx()*b.Dy()*4 + len(v.key.html)
-					if i >= 6 || bytes > 48<<20 {
-						s.recent = s.recent[:i:i]
-						break
-					}
-				}
-			}
+			s.remember(r)
 			s.showPreview(r)
+			if !r.failed {
+				return true, s.neighbors()
+			}
 		}
 		return true, nil
 	}

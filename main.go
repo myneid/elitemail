@@ -25,6 +25,7 @@ func run() error {
 	reauth := flag.Bool("reauth", false, "choose a new Google account with -login")
 	login := flag.String("login", "", "sign in with a Google Desktop OAuth JSON file")
 	noCache := flag.Bool("no-cache", false, "do not read or write the local mail cache")
+	worker := flag.String("preview-worker", "", "absolute path to persistent offline HTML helper")
 	renderer := flag.String("renderer", "", "absolute path to trusted local HTML helper")
 	kitty := flag.Bool("kitty", false, "force Kitty graphics for HTML")
 	remote := flag.Bool("remote-images", false, "load remote images on opening a message")
@@ -60,6 +61,13 @@ func run() error {
 	}
 	app.privateAlerts = *privateAlerts
 	app.helper = *renderer
+	if *worker != "" {
+		if !strings.HasPrefix(*worker, "/") || *renderer == "" {
+			return fmt.Errorf("preview worker requires absolute path and -renderer")
+		}
+		app.worker = &previewWorker{path: *worker}
+		defer func() { cancel(); app.worker.close() }()
+	}
 	app.remote = *remote
 	if *live || *login != "" {
 		app.model = model{live: true, writable: *write}
