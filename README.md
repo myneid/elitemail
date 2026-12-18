@@ -43,7 +43,14 @@ On a computer with a browser, run:
     ./bin/elitemail -login /path/to/desktop-client.json
 
 The app opens the system browser and receives the authorization code on a
-temporary loopback listener. Sign in on the same machine. Desktop login defaults to gmail.modify for sending, archive and Trash. Use -write=false for gmail.readonly. EliteMail saves only the refresh token in a private plaintext file (0600) under the OS user config directory in elitemail/sessions, separately per client path, client ID and scope. Protect this directory like a password. Use -reauth with -login to replace the saved login or switch accounts.
+temporary loopback listener. Use the browser on that machine for automatic completion. Desktop login defaults to gmail.modify for sending, archive and Trash. Use -write=false for gmail.readonly. EliteMail saves only the refresh token in a private plaintext file (0600) under the OS user config directory in elitemail/sessions, separately per client path, client ID and scope. Protect this directory like a password. Use -reauth with -login to replace the saved login or switch accounts.
+Over SSH (automatic), or with `-login PATH -no-browser`, open the printed link
+on a trusted device. After consent, the browser should fail to connect to
+127.0.0.1. Copy the entire URL from its address bar into EliteMail and press
+Enter within three minutes. The terminal hides the paste. Keep both links
+private. Use `-no-browser=false` to request normal local login over SSH.
+Saved sessions still resume unless you add `-reauth`.
+
 For a headless host, an existing short-lived Gmail read-only OAuth token in
 ELITEMAIL_ACCESS_TOKEN also works with ./bin/elitemail -live. Avoid pasting
 credentials in shell history, screenshots or issue reports.
