@@ -4,5 +4,6 @@
 *.db*
 *.json
 *.toml
+*.swp
 .DS_Store
 /renderer/preview-webkit
