@@ -1,0 +1,133 @@
+package main
+
+import (
+	tea "charm.land/bubbletea/v2"
+	lip "charm.land/lipgloss/v2"
+	"context"
+	"strings"
+)
+
+type screen struct {
+	model
+	w, h    int
+	ctx     context.Context
+	reader  gmail
+	store   *snapshot
+	updates chan batch
+}
+
+func (s *screen) next() tea.Cmd {
+	ch := s.updates
+	return func() tea.Msg {
+		select {
+		case b := <-ch:
+			return b
+		case <-s.ctx.Done():
+			return nil
+		}
+	}
+}
+func (s *screen) sync() tea.Cmd {
+	if !s.live || s.updates != nil {
+		return nil
+	}
+	s.pending = [4]bool{true, true, true, true}
+	s.updates = make(chan batch, 4)
+	go s.reader.load(s.ctx, s.updates)
+	return s.next()
+}
+func (s *screen) Init() tea.Cmd { return s.sync() }
+func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch x := msg.(type) {
+	case tea.WindowSizeMsg:
+		s.w = x.Width
+		s.h = x.Height
+	case tea.KeyPressMsg:
+		k := x.String()
+		if k == "ctrl+c" {
+			return s, tea.Quit
+		}
+		if k == "r" && !s.search {
+			return s, s.sync()
+		}
+		switch k {
+		case "up", "down":
+			if !s.search {
+				if k == "up" {
+					s.key('k')
+				} else {
+					s.key('j')
+				}
+			}
+		case "enter":
+			s.key(13)
+		case "esc":
+			s.key(27)
+		case "backspace":
+			s.key(127)
+		case "tab":
+			s.key(9)
+		default:
+			for _, r := range x.Text {
+				if s.key(r) {
+					return s, tea.Quit
+				}
+			}
+		}
+	case tea.MouseClickMsg:
+		if x.Button == tea.MouseLeft && !s.search {
+			s.click(x.X, x.Y, s.w, s.h)
+		}
+	case tea.MouseWheelMsg:
+		if x.Y >= 2 && x.Y < s.h-1 && !s.search {
+			left, mid := s.columns(s.w)
+			if x.X < left {
+				break
+			}
+			delta := 1
+			if x.Button == tea.MouseWheelUp {
+				delta = -1
+			} else if x.Button != tea.MouseWheelDown {
+				break
+			}
+			if x.X >= left+mid {
+				s.scroll = max(0, s.scroll+delta*3)
+			} else {
+				s.pos = max(0, min(len(s.visible())-1, s.pos+delta))
+				s.scroll = 0
+			}
+		}
+	case batch:
+		s.apply(x)
+		if x.err == nil && s.store != nil {
+			if err := s.store.save(x); err != nil {
+				s.cacheError = true
+			}
+		}
+		if x.tab == len(tabs)-1 {
+			s.updates = nil
+			return s, nil
+		}
+		return s, s.next()
+	}
+	return s, nil
+}
+func (s *screen) View() tea.View {
+	v := tea.NewView(strings.ReplaceAll(s.view(s.w, s.h), "\r\n", "\n"))
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}
+
+var palette = map[string]lip.Style{
+	active:    lip.NewStyle().Bold(true).Foreground(lip.Color("#09242c")).Background(lip.Color("#77e4d0")),
+	accent:    lip.NewStyle().Bold(true).Foreground(lip.Color("#87dfd3")),
+	muted:     lip.NewStyle().Foreground(lip.Color("#92a3bc")),
+	"97;44":   lip.NewStyle().Foreground(lip.Color("#cfdef8")).Background(lip.Color("#243b59")),
+	"1;97;44": lip.NewStyle().Bold(true).Foreground(lip.Color("#ffffff")).Background(lip.Color("#243b59")),
+	"1;97":    lip.NewStyle().Bold(true).Foreground(lip.Color("#f1f6fc")),
+	"36":      lip.NewStyle().Foreground(lip.Color("#a0bdd5")).Background(lip.Color("#152639")),
+	"37":      lip.NewStyle().Foreground(lip.Color("#c4d3e7")),
+}
+
+func init() { paint = func(style, text string) string { return palette[style].Render(text) } }

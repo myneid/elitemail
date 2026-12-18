@@ -1,2 +1,59 @@
-# elitemail
-Keyboard-driven Gmail reader for macOS and Linux terminals, written in Go.
+# EliteMail
+
+An independent, keyboard-driven Gmail reader for macOS and Linux. MIT licensed.
+Early Go preview. No account, browser or network access needed for the demo.
+
+## Build
+
+Use Go 1.26+ and run:
+
+    go test ./...
+    go build -o bin/elitemail .
+    ./bin/elitemail
+
+Optional: make cross builds static Linux and native macOS binaries for amd64
+and arm64. Local binaries are unsigned; this is not a packaged release.
+
+## Keys
+
+- 1–4 or Tab: Primary, Social, Updates, Forums
+- j/k or arrow keys: select a message; Enter to read, j/k to scroll, Esc to return
+- b: toggle folders on wide screens; f: cycle Inbox, Starred, Unread, All loaded
+- /: filter the current view; Enter applies, Esc clears
+- Click a tab, folder or message to select it. Scroll over the list or reader.
+- r: refresh all four categories in live mode
+- q: quit outside search
+
+At fewer than 69 columns, Enter switches from list to reader.
+Optional TOML: pass -config PATH with start_tab = 1 and hide_sidebar = false.
+
+## Experimental Gmail reader
+
+Use a Google OAuth **Desktop** client JSON file kept outside the repository.
+On a computer with a browser, run:
+
+    ./bin/elitemail -login /path/to/desktop-client.json
+
+The app opens the system browser and receives the authorization code on a
+temporary loopback listener. Sign in on the same machine. The only requested
+scope is gmail.readonly. Tokens are kept in memory for this session only.
+For a headless host, an existing short-lived Gmail read-only OAuth token in
+ELITEMAIL_ACCESS_TOKEN also works with ./bin/elitemail -live. Avoid pasting
+credentials in shell history, screenshots or issue reports.
+
+By default live mode writes **unencrypted message bodies and metadata**
+to a per-account SQLite database under the OS user cache directory in
+elitemail/. Use -no-cache to skip disk reads and writes, including on shared
+machines. This does not erase previous cache files. Sign-in and a profile
+lookup precede cache loading; this is not an offline login. After loading
+cached rows the app refreshes in the background. A failed category keeps
+its last good snapshot. Demo mode does not read this cache.
+
+The Gmail adapter uses GET only, up to eight messages per category.
+Counts, search and folder filters only cover those messages. No sending,
+marking read or fetching external images. HTML-only messages show snippets.
+
+## Roadmap
+
+Threaded conversations, full mailbox search, optional HTML and link handling,
+accessible themes and signed distribution.
