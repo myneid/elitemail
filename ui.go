@@ -12,6 +12,7 @@ type model struct {
 	tokens       [4]string
 	replyID      string
 	imageShowing bool
+	showHeaders  bool
 	writable     bool
 	folderState
 	mail                          []message
@@ -164,7 +165,19 @@ func (m *model) view(w, h int) string {
 		first, strip = m.strip(a[m.pos], h)
 	}
 	if right > 0 && len(a) > 0 && !m.imageShowing {
-		for _, p := range strings.Split(m.focused(a[m.pos]).Body, "\n") {
+		v := m.focused(a[m.pos])
+		body := v.Body
+		if m.showHeaders {
+			var headers strings.Builder
+			for _, h := range v.Headers {
+				fmt.Fprintf(&headers, "%s: %s\n", clean(h.Name), clean(h.Value))
+			}
+			body = headers.String()
+			if body == "" {
+				body = "Headers unavailable · R to refresh"
+			}
+		}
+		for _, p := range strings.Split(body, "\n") {
 			p = clean(p)
 			if p == "" {
 				lines = append(lines, "")
@@ -392,7 +405,10 @@ func (m *model) view(w, h int) string {
 		hint = " Enter apply  Esc clear"
 	}
 	if !m.search {
-		hint = composeHint(m.reading) + hint
+		hint = " H headers " + composeHint(m.reading) + hint
+		if m.showHeaders {
+			hint = " H message  j/k scroll headers  Esc back"
+		}
 	}
 	out.WriteString("\r\n" + cell(hint, w, active))
 	return out.String()

@@ -61,6 +61,7 @@ type letter struct {
 
 func (l letter) parse(tab int) message {
 	m := message{ID: l.ID, Tab: tab, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text(), HTML: l.Payload.bodyFor("text/html")}
+	m.Headers = l.Payload.Headers
 	m.ThreadID = l.ThreadID
 	m.Timestamp = parseStamp(l.InternalDate)
 	if m.Body == "" {

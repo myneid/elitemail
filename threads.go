@@ -12,6 +12,7 @@ import (
 
 type threadMeta struct {
 	replyHeaders
+	Headers        []struct{ Name, Value string }
 	ThreadID, Date string
 	Timestamp      int64
 	Sent, Spam     bool

@@ -9,6 +9,8 @@ import (
 )
 
 type screen struct {
+	recentReads   map[int]map[string]bool
+	readingIDs    map[string]bool
 	signature     string
 	sigFailed     bool
 	generation    int
@@ -63,6 +65,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if handled, cmd := s.htmlAction(msg); handled {
 		return s, cmd
 	}
+	pos, reply, reading, search := s.pos, s.replyID, s.reading, s.search
 	forward := false
 	switch x := msg.(type) {
 	case refreshDue:
@@ -92,6 +95,9 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			s.key(13)
+			if !search && !reading && s.reading {
+				return s, tea.Batch(s.prepare(), s.markRead())
+			}
 		case "esc":
 			s.key(27)
 		case "backspace":
@@ -107,7 +113,9 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.MouseClickMsg:
 		if x.Button == tea.MouseLeft && !s.search {
-			s.click(x.X, x.Y, s.w, s.h)
+			if s.click(x.X, x.Y, s.w, s.h) {
+				return s, tea.Batch(s.prepare(), s.markRead())
+			}
 		}
 	case tea.MouseWheelMsg:
 		if x.Y >= 2 && x.Y < s.h-1 && !s.search {
@@ -131,6 +139,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case batch:
+		s.reconcileReads(x.tab, x.mail)
 		s.apply(x)
 		if x.err == nil && s.store != nil {
 			if err := s.store.save(x); err != nil {
@@ -143,10 +152,22 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return s, tea.Batch(s.next(), s.prepare())
 	}
-	if forward {
-		return s, tea.Batch(s.prepare(), s.prefetchOlder())
+	var read, olderCmd tea.Cmd
+	if !search && (pos != s.pos || reply != s.replyID) {
+		switch x := msg.(type) {
+		case tea.KeyPressMsg:
+			switch x.String() {
+			case "j", "k", "down", "up":
+				read = s.markRead()
+			}
+		case tea.MouseWheelMsg:
+			read = s.markRead()
+		}
 	}
-	return s, s.prepare()
+	if forward {
+		olderCmd = s.prefetchOlder()
+	}
+	return s, tea.Batch(s.prepare(), read, olderCmd)
 }
 func (s *screen) View() tea.View {
 	if s.draft != nil {

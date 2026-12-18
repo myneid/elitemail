@@ -150,6 +150,10 @@ func (s *screen) fetchFolder(refresh, more bool) tea.Cmd {
 	return func() tea.Msg { return folderResult{i, more, s.reader.getFolder(s.ctx, f, token)} }
 }
 func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if r, ok := msg.(readResult); ok {
+		s.finishRead(r)
+		return s, nil
+	}
 	if handled, cmd := s.composeInput(msg); handled {
 		return s, cmd
 	}
@@ -158,6 +162,9 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch x := msg.(type) {
 	case older:
+		if x.generation == s.generation {
+			s.reconcileReads(x.tab, x.page.mail)
+		}
 		s.appendOlder(x)
 		return s, s.prepare()
 	case labelsResult:
@@ -167,6 +174,7 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return s, nil
 	case folderResult:
+		s.reconcileReads(-x.index, x.page.mail)
 		old := s.pages[x.index]
 		if x.page.err != nil {
 			old.busy = false
@@ -198,6 +206,21 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if x.Text == "R" {
 				k = "R"
 			}
+			if x.Text == "H" || k == "H" || k == "shift+h" {
+				if len(s.visible()) == 0 {
+					return s, nil
+				}
+				s.showHeaders = !s.showHeaders
+				s.scroll = 0
+				if s.showHeaders {
+					s.reading = true
+					return s, tea.Batch(s.prepare(), s.markRead())
+				}
+				return s, s.prepare()
+			}
+			if k == "esc" {
+				s.showHeaders = false
+			}
 			switch k {
 			case "t":
 				if s.live {
@@ -211,6 +234,7 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				} else if len(s.visible()) > 0 {
 					s.wide = true
 					s.reading = true
+					return s, tea.Batch(s.prepare(), s.markRead())
 				}
 				return s, s.prepare()
 			case "R", "shift+r":

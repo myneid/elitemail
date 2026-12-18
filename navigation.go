@@ -14,7 +14,7 @@ func (m model) columns(w int) (left, mid int) {
 	}
 	return
 }
-func (m *model) click(x, y, w, h int) {
+func (m *model) click(x, y, w, h int) (selected bool) {
 	if x < 0 || y < 0 || x >= w || y >= h-1 || w < 32 || h < 9 {
 		return
 	}
@@ -51,10 +51,13 @@ func (m *model) click(x, y, w, h int) {
 			m.pos = i
 			m.scroll = 0
 			m.reading = mid == w-left
+			selected = true
 		}
 	default:
 		m.key(13)
+		selected = m.reading
 	}
+	return selected
 }
 func (m *model) apply(b batch) {
 	m.pending[b.tab] = false

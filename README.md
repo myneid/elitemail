@@ -28,6 +28,8 @@ Trash target the whole thread when you select a list row. Select an individual r
 ## Keys
 
 - 1–4 or Tab: Primary, Social, Updates, Forums
+- H (Shift+h): toggle all headers for the focused message. Scroll with j/k. Press H again to restore the body.
+- In write mode, selecting or opening a message marks that message alone as read. Passive previews and refreshes do not. Use -write=false for read-only login.
 - j/k or arrow keys: select a message; Enter to read, j/k to scroll, Esc to return
 - b: toggle folders on wide screens; f: cycle folders. Live mode includes All Mail, Sent, Trash and custom Gmail labels. Click All Tags or press t to expand custom labels. Scroll over the sidebar to reveal more. Press w for a full-width reader; Esc returns to the list.
 - /: filter the current view; Enter applies, Esc clears
@@ -78,7 +80,7 @@ Token-only -live stays read-only by default. With -live -write the supplied toke
 - No permanent delete. Thread actions are blocked if a loaded member is a draft or trashed.
 - Actions wait for a successful response and are unavailable during synchronization.
 
-Inbox counts cover loaded messages. Other folders fetch their own pages of eight. Search filters the loaded view. No marking read or loading external images by default. HTML-only messages show
+Inbox counts cover loaded messages. Other folders fetch their own pages of eight. Search filters the loaded view. External images are off by default. HTML-only messages show
 snippets unless a renderer is configured.
 
 ## Optional HTML preview

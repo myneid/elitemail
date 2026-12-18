@@ -171,7 +171,7 @@ func (s *screen) prepare() tea.Cmd {
 	left, mid := s.columns(s.w)
 	w, h := min(s.w-left-mid, 180), min(s.h-s.bodyY(s.h)-1, 72)
 	k := renderKey{}
-	if s.helper != "" && !s.plain && s.pos < len(a) && s.pos >= 0 && w >= 18 && h >= 4 && s.focused(a[s.pos]).HTML != "" {
+	if !s.showHeaders && s.helper != "" && !s.plain && s.pos < len(a) && s.pos >= 0 && w >= 18 && h >= 4 && s.focused(a[s.pos]).HTML != "" {
 		k = renderKey{s.focused(a[s.pos]).HTML, w, h, s.wanted.page, s.remote && s.reading && hasRemote.MatchString(s.focused(a[s.pos]).HTML)}
 		if k.html != s.wanted.html || k.online != s.wanted.online || k.w != s.wanted.w || k.h != s.wanted.h {
 			k.page = 0

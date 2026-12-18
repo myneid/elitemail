@@ -30,7 +30,7 @@ func run() error {
 	renderer := flag.String("renderer", "", "absolute path to trusted local HTML helper")
 	kitty := flag.Bool("kitty", false, "force Kitty graphics for HTML")
 	remote := flag.Bool("remote-images", false, "load remote images on opening a message")
-	write := flag.Bool("write", false, "enable sending, archive and Trash (default on with -login; -write=false for read-only)")
+	write := flag.Bool("write", false, "enable mark-read on selection, sending, archive and Trash (default on with -login; -write=false for read-only)")
 	privateAlerts := flag.Bool("private-alerts", false, "use generic new-mail alerts without sender or subject")
 	flag.Parse()
 	if *login != "" {

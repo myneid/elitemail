@@ -52,5 +52,5 @@ func (s *screen) threadInput(msg tea.Msg) (bool, tea.Cmd) {
 	if left, mid := s.columns(s.w); left+mid >= s.w {
 		s.reading = true
 	}
-	return true, s.prepare()
+	return true, tea.Batch(s.prepare(), s.markRead())
 }

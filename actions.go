@@ -27,9 +27,7 @@ type actionResult struct {
 var validID = regexp.MustCompile("^[a-zA-Z0-9_-]+$")
 
 func (g gmail) change(ctx context.Context, id string, thread, trash bool) error {
-	if !validID.MatchString(id) {
-		return errors.New("invalid message ID")
-	}
+
 	op, body := "modify", `{"removeLabelIds":["INBOX"]}`
 	if trash {
 		op, body = "trash", ""
@@ -38,11 +36,17 @@ func (g gmail) change(ctx context.Context, id string, thread, trash bool) error 
 	if thread {
 		resource = "threads"
 	}
+	return g.postAction(ctx, id, resource, op, body)
+}
+func (g gmail) postAction(ctx context.Context, id, resource, op, body string) error {
+	if !validID.MatchString(id) {
+		return errors.New("invalid message ID")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://gmail.googleapis.com/gmail/v1/users/me/"+resource+"/"+id+"/"+op, strings.NewReader(body))
 	if err != nil {
 		return errors.New("invalid request")
 	}
-	if !trash {
+	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if g.token != "" {
@@ -243,19 +247,7 @@ func (s *screen) applyAction(r actionResult) {
 	if r.trash {
 		s.replyID = ""
 	}
-	for tab, dirty := range changed {
-		if dirty && s.store != nil {
-			b := batch{tab: tab}
-			for _, m := range s.mail {
-				if m.Tab == tab {
-					b.mail = append(b.mail, m)
-				}
-			}
-			if s.store.save(b) != nil {
-				s.cacheError = true
-			}
-		}
-	}
+	s.saveTabs(changed)
 	for idx, p := range s.pages {
 		if r.trash && s.spec(idx).q == "in:trash" {
 			delete(s.pages, idx)
@@ -287,4 +279,20 @@ func (s *screen) actionFooter(v *tea.View) {
 	lines := strings.Split(v.Content, "\n")
 	lines[len(lines)-1] = cell(" "+s.feedback, s.w, active)
 	v.Content = strings.Join(lines, "\n")
+}
+
+func (s *screen) saveTabs(changed [4]bool) {
+	for tab, dirty := range changed {
+		if dirty && s.store != nil {
+			b := batch{tab: tab}
+			for _, m := range s.mail {
+				if m.Tab == tab {
+					b.mail = append(b.mail, m)
+				}
+			}
+			if s.store.save(b) != nil {
+				s.cacheError = true
+			}
+		}
+	}
 }
