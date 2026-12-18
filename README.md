@@ -77,13 +77,24 @@ snippets unless a renderer is configured.
 ## Optional HTML preview
 
 Pass -renderer /absolute/path/to/helper to enable a trusted local renderer.
-The helper receives private HTML on stdin. No renderer is bundled yet.
+The helper receives private HTML on stdin. The one-shot helper is not bundled.
 Its arguments are width and height in cells, zero-based page, and a 0/1
 remote-image flag. It returns JSON with a base64 PNG, Last (zero-based),
 Loaded (image count), optional Rows (rendered height in terminal cells, up to 100 for scrolling), and Links (URL, Label and Boxes of [left,top,right,bottom]
 in page-relative cells). Use -kitty to force Kitty graphics.
 Remote images require -remote-images or I and opening a message; image
 requests can reveal that you opened it. Use a helper that enforces this policy.
+
+Optional macOS acceleration: build with
+`swiftc -O renderer/Preview.swift -o renderer/preview-webkit` and supply
+`-preview-worker "$PWD/renderer/preview-worker"` alongside `-renderer`.
+The bridge requires Homebrew Python and the existing Posttab richmail,
+mailimages and maillinks modules in ~/dev/posttab. It receives private HTML
+over stdin, renders offline only, and warms up to two neighboring messages
+in each direction. Remote images and fallback use the one-shot helper.
+Preview cache: up to 16 entries or 96 MiB of estimated image and HTML data.
+Set ELITEMAIL_TEST_WORKER and ELITEMAIL_TEST_RENDERER to absolute helper
+paths to exercise both renderers in Go tests.
 
 - h: switch between text and HTML; Enter then j/k: scroll HTML; PgUp/PgDown move by a screen
 - Click a link or press l to inspect the destination, j/k to change selection,
