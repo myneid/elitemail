@@ -22,6 +22,7 @@ func main() {
 func run() error {
 	live := flag.Bool("live", false, "read Gmail with ELITEMAIL_ACCESS_TOKEN")
 	config := flag.String("config", "", "optional TOML settings file")
+	noBrowser := flag.Bool("no-browser", os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "", "print Google sign-in link and paste redirect URL (automatic over SSH)")
 	reauth := flag.Bool("reauth", false, "choose a new Google account with -login")
 	login := flag.String("login", "", "sign in with a Google Desktop OAuth JSON file")
 	noCache := flag.Bool("no-cache", false, "do not read or write the local mail cache")
@@ -72,7 +73,7 @@ func run() error {
 	if *live || *login != "" {
 		app.model = model{live: true, writable: *write}
 		if *login != "" {
-			g, err := signIn(ctx, *login, *write, *reauth)
+			g, err := signIn(ctx, *login, *write, *reauth, *noBrowser)
 			if err != nil {
 				return err
 			}

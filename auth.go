@@ -1,16 +1,21 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/charmbracelet/x/term"
 	"golang.org/x/oauth2"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -48,7 +53,7 @@ func callback(state string, ch chan<- string) http.HandlerFunc {
 		fmt.Fprintln(w, "Return to EliteMail to check sign-in.")
 	}
 }
-func signIn(parent context.Context, path string, write, reauth bool) (gmail, error) {
+func signIn(parent context.Context, path string, write, reauth, manual bool) (gmail, error) {
 	cfg, err := desktop(path)
 	if write {
 		cfg.Scopes = []string{"https://www.googleapis.com/auth/gmail.modify"}
@@ -75,38 +80,98 @@ func signIn(parent context.Context, path string, write, reauth bool) (gmail, err
 	}
 	cfg.RedirectURL = "http://" + l.Addr().String() + "/callback"
 	state, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
-	ch := make(chan string, 1)
-	srv := http.Server{Handler: callback(state, ch), ReadHeaderTimeout: 5 * time.Second}
-	defer srv.Close()
-	go srv.Serve(l)
-	url := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent select_account"))
-	open := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		open = "open"
-	}
-	fmt.Fprintln(os.Stderr, "Sign in with Google in your browser. Waiting up to three minutes…")
+	defer l.Close()
+	link := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent select_account"))
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, open, url)
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "Open this URL on this computer:", url)
-	} else {
-		go cmd.Wait()
-	}
-	select {
-	case <-ctx.Done():
-		return gmail{}, ctx.Err()
-	case code := <-ch:
-		if code == "" {
-			return gmail{}, errors.New("sign-in cancelled")
-		}
-		token, err := cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+	fmt.Fprintln(os.Stderr, "Sign in with Google within three minutes:\n"+link)
+	var code string
+	if manual {
+		// Only need the ephemeral redirect address, not a local server.
+		l.Close()
+		code, err = manualCode(ctx, cfg.RedirectURL, state)
 		if err != nil {
-			return gmail{}, errors.New("Google OAuth exchange failed")
-		}
-		if err := saveRefresh(file, token.RefreshToken); err != nil {
 			return gmail{}, err
 		}
-		return signedClient(parent, cfg, file, token), nil
+	} else {
+		ch := make(chan string, 1)
+		srv := http.Server{Handler: callback(state, ch), ReadHeaderTimeout: 5 * time.Second}
+		defer srv.Close()
+		go srv.Serve(l)
+		open := "xdg-open"
+		if runtime.GOOS == "darwin" {
+			open = "open"
+		}
+		fmt.Fprintln(os.Stderr, "Use the link on this machine, or restart with -no-browser for another device.")
+		cmd := exec.CommandContext(ctx, open, link)
+		if cmd.Start() == nil {
+			go cmd.Wait()
+		}
+		select {
+		case <-ctx.Done():
+			return gmail{}, ctx.Err()
+		case code = <-ch:
+		}
+	}
+	if code == "" {
+		return gmail{}, errors.New("sign-in cancelled")
+	}
+	token, err := cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+	if err != nil {
+		return gmail{}, errors.New("Google OAuth exchange failed")
+	}
+	if err := saveRefresh(file, token.RefreshToken); err != nil {
+		return gmail{}, err
+	}
+	return signedClient(parent, cfg, file, token), nil
+}
+
+func redirectCode(raw, redirect, state string) (string, error) {
+	base, query, ok := strings.Cut(strings.TrimSpace(raw), "?")
+	q, err := url.ParseQuery(query)
+	if !ok || base != redirect || strings.Contains(query, "#") || err != nil || len(q["state"]) != 1 || q.Get("state") != state {
+		return "", errors.New("redirect does not match this login")
+	}
+	if q.Has("error") {
+		return "", errors.New("sign-in cancelled")
+	}
+	if len(q["code"]) != 1 || q.Get("code") == "" {
+		return "", errors.New("missing or ambiguous sign-in code")
+	}
+	return q.Get("code"), nil
+}
+
+func manualCode(ctx context.Context, redirect, state string) (string, error) {
+	fmt.Fprintf(os.Stderr, "Open the link on your device. After Google redirects, a connection error is expected.\nPaste the entire address starting with %s and press Enter (keep it private): ", redirect)
+	fd := os.Stdin.Fd()
+	tty := term.IsTerminal(fd)
+	if tty {
+		old, err := term.GetState(fd)
+		if err != nil {
+			return "", err
+		}
+		// Restore echo even on timeout or Ctrl-C; login errors exit the app.
+		defer term.Restore(fd, old)
+		defer fmt.Fprintln(os.Stderr)
+	}
+	input := make(chan string, 1)
+	go func() {
+		var line []byte
+		var err error
+		if tty {
+			line, err = term.ReadPassword(fd)
+		} else {
+			line, err = bufio.NewReader(io.LimitReader(os.Stdin, 16384)).ReadBytes('\n')
+		}
+		if err != nil && err != io.EOF {
+			line = nil
+		}
+		input <- string(line)
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case line := <-input:
+		return redirectCode(line, redirect, state)
 	}
 }
