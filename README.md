@@ -19,8 +19,11 @@ and arm64. Local binaries are unsigned; this is not a packaged release.
 Gmail thread IDs group related replies into one row. A count appears beside
 the participants. The newest message opens first; click a collapsed header or
 use [ for older and ] for newer replies. Search includes earlier messages.
+Live lists load up to 50 conversations per page. Scroll down or use j or Down
+to load more automatically near the bottom. Use n to page manually, including
+when filtering loaded mail.
 Unread badges count loaded conversations, not individual replies. Archive and
-Trash target only the expanded message. Try “Review notes” in the offline demo.
+Trash target the whole thread when you select a list row. Select an individual reply with a click or [ / ] to act on just that message. Click the list row again to return to thread mode. Try “Review notes” in the offline demo.
 
 ## Keys
 
@@ -29,7 +32,7 @@ Trash target only the expanded message. Try “Review notes” in the offline de
 - b: toggle folders on wide screens; f: cycle folders. Live mode includes All Mail, Sent, Trash and custom Gmail labels. Click All Tags or press t to expand custom labels. Scroll over the sidebar to reveal more. Press w for a full-width reader; Esc returns to the list.
 - /: filter the current view; Enter applies, Esc clears
 - Click a tab, folder or message to select it. Scroll over the list or reader.
-- r: refresh categories or the selected folder; n: next folder page
+- R: refresh categories or the selected folder; n: next page; 0: combined Inbox. New mail checks run every 30 seconds. Lists also refresh every five minutes when at the top and not reading, searching or editing.
 - q: quit outside search
 
 At fewer than 69 columns, Enter switches from list to reader.
@@ -70,9 +73,9 @@ By default the Gmail adapter uses GET only, up to eight conversations per catego
 Run with -login PATH for write access. The first time, Google may ask for consent.
 Token-only -live stays read-only by default. With -live -write the supplied token must already have that permission.
 
-- a removes INBOX from the selected message immediately. It remains in All Mail.
-- d asks before moving one message to Trash. Press y to confirm or Esc to cancel.
-- No permanent delete or thread-wide operation. Drafts and trashed messages are excluded.
+- a or the Archive button removes INBOX from the selection. Archived mail remains in All Mail.
+- d or the Trash button asks before moving the selected thread or message to Trash. Press y to confirm or Esc to cancel.
+- No permanent delete. Thread actions are blocked if a loaded member is a draft or trashed.
 - Actions wait for a successful response and are unavailable during synchronization.
 
 Inbox counts cover loaded messages. Other folders fetch their own pages of eight. Search filters the loaded view. No marking read or loading external images by default. HTML-only messages show
@@ -123,9 +126,9 @@ Inside tmux, OSC forwarding requires passthrough and an attached terminal.
 
 ### Writing mail
 
-Press **c** to compose. From the list use **R** to reply or **A** to reply
-all (**r** still refreshes the list). While reading, **r** replies and
-**Enter** replies to all. Use **[** or **]** to select a message first.
+Press **c** to compose. Press **r** in the list or reader to start Reply All.
+**Ctrl+R** toggles between Reply and Reply All while editing. Each mode
+remembers its own To/Cc edits. **Enter** in the reader also starts Reply All. Use **[** or **]** to select a message first.
 Reply honors Reply-To. Reply All adds the other To/Cc addresses in Cc,
 excluding your signed-in address and duplicates. Check any aliases yourself.
 

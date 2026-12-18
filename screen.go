@@ -9,6 +9,9 @@ import (
 )
 
 type screen struct {
+	signature     string
+	sigFailed     bool
+	generation    int
 	account       string
 	draft         *editor
 	privateAlerts bool
@@ -41,6 +44,7 @@ func (s *screen) sync() tea.Cmd {
 	if !s.live || s.updates != nil {
 		return nil
 	}
+	s.generation++
 	s.pending = [4]bool{true, true, true, true}
 	s.updates = make(chan batch, 4)
 	go s.reader.load(s.ctx, s.updates)
@@ -50,7 +54,7 @@ func (s *screen) Init() tea.Cmd {
 	if !s.live {
 		return nil
 	}
-	return tea.Batch(s.sync(), s.checkMail(""), func() tea.Msg { return s.reader.labels(s.ctx) })
+	return tea.Batch(refreshTimer(), s.sync(), s.checkMail(""), func() tea.Msg { return s.reader.labels(s.ctx) })
 }
 func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if handled, cmd := s.threadInput(msg); handled {
@@ -59,7 +63,10 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if handled, cmd := s.htmlAction(msg); handled {
 		return s, cmd
 	}
+	forward := false
 	switch x := msg.(type) {
+	case refreshDue:
+		return s, tea.Batch(refreshTimer(), s.autoRefresh())
 	case checkDue:
 		return s, s.checkMail(string(x))
 	case mailCheck:
@@ -69,12 +76,11 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.h = x.Height
 	case tea.KeyPressMsg:
 		k := x.String()
+		forward = !s.reading && !s.search && (k == "down" || x.Text == "j")
 		if k == "ctrl+c" {
 			return s, tea.Quit
 		}
-		if k == "r" && !s.search {
-			return s, s.sync()
-		}
+
 		switch k {
 		case "up", "down":
 			if !s.search {
@@ -118,6 +124,8 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if x.X >= left+mid {
 				s.scroll = max(0, s.scroll+delta*3)
 			} else {
+				forward = delta > 0
+				s.replyID = ""
 				s.pos = max(0, min(len(s.visible())-1, s.pos+delta))
 				s.scroll = 0
 			}
@@ -134,6 +142,9 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return s, s.prepare()
 		}
 		return s, tea.Batch(s.next(), s.prepare())
+	}
+	if forward {
+		return s, tea.Batch(s.prepare(), s.prefetchOlder())
 	}
 	return s, s.prepare()
 }

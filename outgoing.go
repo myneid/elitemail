@@ -115,7 +115,7 @@ func (d editor) encode(me string) (outgoing, error) {
 	if clean(subject) != subject || len(subject) > 800 {
 		return outgoing{}, errors.New("Check subject")
 	}
-	if len(d.images) == 0 && strings.TrimSpace(d.fields[3]) == "" {
+	if len(d.images) == 0 && strings.TrimSpace(strings.TrimSuffix(d.fields[3], d.footer)) == "" {
 		return outgoing{}, errors.New("Empty message")
 	}
 	var buf bytes.Buffer

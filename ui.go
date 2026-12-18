@@ -9,6 +9,7 @@ import (
 )
 
 type model struct {
+	tokens       [4]string
 	replyID      string
 	imageShowing bool
 	writable     bool
@@ -103,6 +104,7 @@ func (m *model) key(k rune) bool {
 		if m.reading {
 			m.scroll = max(0, m.scroll+delta)
 		} else {
+			m.replyID = ""
 			m.pos = max(0, min(len(m.visible())-1, m.pos+delta))
 			m.scroll = 0
 		}
@@ -193,7 +195,7 @@ func (m *model) view(w, h int) string {
 	m.scroll = min(m.scroll, max(0, len(lines)-(h-6-strip)))
 	title := "DEMO   /   Offline sample inbox"
 	if m.live {
-		title = "READ ONLY   /   Loaded counts   ·   r refresh"
+		title = "READ ONLY   /   Loaded counts   ·   R refresh"
 		for _, p := range m.pending {
 			if p {
 				title = "READ ONLY   /   Syncing…"
@@ -205,7 +207,7 @@ func (m *model) view(w, h int) string {
 		}
 		for _, err := range m.errors {
 			if err != nil {
-				title = "Refresh failed   ·   Showing available mail   ·   r retry"
+				title = "Refresh failed   ·   Showing available mail   ·   R retry"
 				break
 			}
 		}
@@ -213,9 +215,12 @@ func (m *model) view(w, h int) string {
 			title = "Cache unavailable · memory only"
 		}
 	}
+	if m.live && m.folder == 0 && m.tokens[m.tab] != "" && !m.pending[m.tab] {
+		title = "n more · 0 combined inbox · " + title
+	}
 	if m.live && m.folder > 0 {
 		p := m.pages[m.folder]
-		title = m.spec(m.folder).name + "  ·  r refresh"
+		title = m.spec(m.folder).name + "  ·  R refresh"
 		if p.busy {
 			title += "  ·  Loading…"
 		} else if p.err != nil {
@@ -231,10 +236,20 @@ func (m *model) view(w, h int) string {
 		}
 	}
 	if m.writable {
-		title = "WRITE · a archive  d trash  / " + strings.TrimPrefix(title, "READ ONLY   /   ")
+		scope := "Message"
+		if m.pos < len(a) {
+			if _, whole := m.actionTarget(a[m.pos]); whole {
+				scope = "Thread"
+			}
+		}
+		title = archiveButton + " " + trashButton + " " + scope + " / " + strings.TrimPrefix(title, "READ ONLY   /   ")
 	}
 	var out strings.Builder
-	out.WriteString(cell("  EliteMail", 14, active) + cell("  "+title, w-14, "97;44") + "\r\n")
+	if m.writable && buttonStart(w) == 2 {
+		out.WriteString(cell("  "+title, w, "97;44") + "\r\n")
+	} else {
+		out.WriteString(cell("  EliteMail", 14, active) + cell("  "+title, w-14, "97;44") + "\r\n")
+	}
 	counts := m.unreadCounts()
 	for i, t := range tabs {
 		count := counts[i]
@@ -321,7 +336,7 @@ func (m *model) view(w, h int) string {
 					if m.pages[m.folder].busy {
 						s = " Loading…"
 					} else if m.pages[m.folder].err != nil {
-						s = " Load failed · r retry"
+						s = " Load failed · R retry"
 					}
 				} else if m.pending[m.tab] {
 					s = " Loading…"
@@ -370,7 +385,7 @@ func (m *model) view(w, h int) string {
 			out.WriteString(cell(prefix+s, right, style))
 		}
 	}
-	hint := " j/k mail  Enter read  / search  1–4 tabs  t tags  w wide  b sidebar  f folders  q quit"
+	hint := " j/k mail  Enter read  / search  0 inbox  1–4 tabs  t tags  w wide  b sidebar  f folders  q quit"
 	if m.reading {
 		hint = " j/k scroll  Esc back  q quit"
 	} else if m.search {

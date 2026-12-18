@@ -80,3 +80,81 @@ func TestActionGuards(t *testing.T) {
 		t.Fatal("changed selection")
 	}
 }
+
+func TestThreadButtons(t *testing.T) {
+	for _, op := range []string{"modify", "trash"} {
+		s := &screen{model: demo(), w: 120, h: 32, ctx: context.Background(), reader: newGmail("mock")}
+		s.live = true
+		s.writable = true
+		s.mail = s.mail[:5]
+		s.mail[4].Inbox = false
+		s.mail[4].Sent = true
+		s.replyID = "review1"
+		combined := len(system) - 1
+		s.pages = map[int]folderPage{3: {mail: append([]message{}, s.mail...)}, combined: {mail: append([]message{}, s.mail...)}}
+		click := func(x, y int) tea.Cmd {
+			_, cmd := s.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
+			return cmd
+		}
+		click(21, 7)
+		if s.pos != 2 || s.replyID != "" || !strings.Contains(s.View().Content, "[a Archive] [d Trash] Thread") {
+			t.Fatal("selection", s.pos, s.replyID)
+		}
+		calls := 0
+		s.reader.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.Method != "POST" || r.URL.Path != "/gmail/v1/users/me/threads/review/"+op {
+				t.Fatal(r.URL)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"review"}`))}, nil
+		})
+		var cmd tea.Cmd
+		if op == "trash" {
+			if click(30, 0) != nil || !s.confirmThread || !strings.Contains(s.feedback, "whole thread") {
+				t.Fatal("scope")
+			}
+			s.pos = 0
+			if _, cancel := s.Update(actionKey('y')); cancel != nil || s.busyAction {
+				t.Fatal("selection changed")
+			}
+			click(21, 7)
+			click(30, 0)
+			_, cmd = s.Update(actionKey('y'))
+		} else {
+			cmd = click(19, 0)
+		}
+		if cmd == nil || calls != 0 || len(s.mail) != 5 {
+			t.Fatal("premature change", s.feedback)
+		}
+		s.Update(cmd())
+		if calls != 1 || len(s.mail) != 2 || len(s.pages[combined].mail) != 2 {
+			t.Fatal("inbox stale")
+		}
+		for _, rows := range [][]message{s.mail, s.pages[combined].mail} {
+			if rows[0].From != "Maya Chen" || rows[1].From != "Lou Martin" {
+				t.Fatal("wrong conversations retained")
+			}
+		}
+		for _, v := range s.pages[3].mail {
+			if v.ThreadID == "review" && (v.Inbox || op == "trash") {
+				t.Fatal("all mail stale")
+			}
+		}
+		if op == "modify" && len(s.pages[3].mail) != 5 {
+			t.Fatal("lost archive")
+		}
+	}
+}
+func TestNarrowThreadBar(t *testing.T) {
+	s := &screen{model: demo(), w: 32, h: 20}
+	s.live = true
+	s.writable = true
+	s.pos = 2
+	if !strings.Contains(s.View().Content, "[a Archive] [d Trash] Thread") {
+		t.Fatal("narrow header")
+	}
+	s.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: 18, Y: 0})
+	if s.confirmID != "review" || !s.confirmThread {
+		t.Fatal("wrong target")
+	}
+}

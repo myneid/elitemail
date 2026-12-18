@@ -64,7 +64,7 @@ func TestReplyAllAndSend(t *testing.T) {
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"id":"sent"}`))}, nil
 	})
 	s.Update(actionKey('r'))
-	if s.draft == nil || s.draft.fields[1] != "" || s.draft.fields[0] != "<team@example.org>" {
+	if s.draft == nil || s.draft.fields[1] != "<bob@example.org>, <ann@example.org>" || s.draft.fields[0] != "<team@example.org>" {
 		t.Fatal("reply")
 	}
 	s.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
@@ -151,5 +151,43 @@ func TestEditorKeepsKittyPicture(t *testing.T) {
 		if cmd != nil || len(after) != 1 || after[0].Image != before.Image || after[0].Y != before.Y || *after[0].Clip != *before.Clip {
 			t.Fatalf("%c: lost preview or scroll", key)
 		}
+	}
+}
+
+func TestReplyKeys(t *testing.T) {
+	s := &screen{account: "me@example.org", model: model{live: true, mail: []message{sampleReply()}}}
+	s.Update(actionKey('r'))
+	d := s.draft
+	if d == nil || !d.all || d.fields[1] == "" {
+		t.Fatal("reply all")
+	}
+	d.fields[1] = "custom@example.org"
+	s.Update(actionKey('r'))
+	toggle := tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl}
+	s.Update(toggle)
+	if d.all || d.fields[1] != "" || d.fields[0] != "<team@example.org>" || d.fields[3] != "r" || d.pos != 1 {
+		t.Fatal("single")
+	}
+	s.Update(toggle)
+	if !d.all || d.fields[1] != "custom@example.org" || d.fields[3] != "r" {
+		t.Fatal("restore")
+	}
+	if s.autoRefresh() != nil {
+		t.Fatal("editing")
+	}
+	s.draft = nil
+	s.folder = 1
+	_, cmd := s.Update(tea.KeyPressMsg{Code: 'r', Text: "R", Mod: tea.ModShift})
+	if cmd == nil || !s.pages[1].busy || s.draft != nil {
+		t.Fatal("manual refresh")
+	}
+	s.folder = 2
+	s.reading = true
+	if s.autoRefresh() != nil {
+		t.Fatal("reading")
+	}
+	s.reading = false
+	if s.autoRefresh() == nil || !s.pages[2].busy {
+		t.Fatal("auto refresh")
 	}
 }
