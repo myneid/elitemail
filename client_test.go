@@ -71,9 +71,9 @@ func TestReadOnly(t *testing.T) {
 		if r.Method != "GET" || r.URL.Host != "gmail.googleapis.com" || r.Header.Get("Authorization") != "Bearer test" {
 			t.Fatal("bad request")
 		}
-		body := `{"messages":[{"id":"42"}]}`
+		body := `{"threads":[{"id":"42"}]}`
 		if strings.HasSuffix(r.URL.Path, "/42") {
-			body = `{"labelIds":["UNREAD"],"payload":{"parts":[{"mimeType":"text/plain","filename":"skip","body":{"data":"WA"}},{"mimeType":"text/plain","body":{"data":"SGVsbG8"}}]}}`
+			body = `{"messages":[{"id":"42","labelIds":["UNREAD"],"payload":{"parts":[{"mimeType":"text/plain","filename":"skip","body":{"data":"WA"}},{"mimeType":"text/plain","body":{"data":"SGVsbG8"}}]}}]}`
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})

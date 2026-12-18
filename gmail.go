@@ -18,9 +18,13 @@ import (
 var tabs = []string{"Primary", "Social", "Updates", "Forums"}
 
 type message struct {
-	From, Subject, Body string
-	Tab                 int
-	Unread, Star        bool
+	threadMeta
+	From, Subject, Body   string
+	Tab                   int
+	Unread, Star          bool
+	HTML                  string
+	ID                    string
+	Inbox, Trashed, Draft bool
 }
 type part struct {
 	MimeType, Filename string
@@ -29,18 +33,19 @@ type part struct {
 	Parts              []part
 }
 
-func (p part) text() string {
+func (p part) text() string { return p.bodyFor("text/plain") }
+func (p part) bodyFor(kind string) string {
 	if p.Filename != "" {
 		return ""
 	}
-	if p.MimeType == "text/plain" {
+	if p.MimeType == kind {
 		b, e := base64.RawURLEncoding.DecodeString(strings.TrimRight(p.Body.Data, "="))
 		if e == nil {
 			return string(b)
 		}
 	}
 	for _, child := range p.Parts {
-		if s := child.text(); s != "" {
+		if s := child.bodyFor(kind); s != "" {
 			return s
 		}
 	}
@@ -48,29 +53,56 @@ func (p part) text() string {
 }
 
 type letter struct {
-	Payload  part
-	LabelIds []string
-	Snippet  string
+	ThreadID, InternalDate string
+	ID                     string
+	Payload                part
+	LabelIds               []string
+	Snippet                string
 }
 
 func (l letter) parse(tab int) message {
-	m := message{Tab: tab, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text()}
+	m := message{ID: l.ID, Tab: tab, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text(), HTML: l.Payload.bodyFor("text/html")}
+	m.ThreadID = l.ThreadID
+	m.Timestamp = parseStamp(l.InternalDate)
 	if m.Body == "" {
 		m.Body = html.UnescapeString(l.Snippet) + "\n\n[Snippet only · no plain text part]"
 	}
 	for _, h := range l.Payload.Headers {
 		switch strings.ToLower(h.Name) {
 		case "from":
+			m.Sender = h.Value
 			m.From = h.Value
 			if a, e := mail.ParseAddress(h.Value); e == nil && a.Name != "" {
 				m.From = a.Name
 			}
+		case "reply-to":
+			m.ReplyTo = h.Value
+		case "to":
+			m.To = appendHeader(m.To, h.Value)
+		case "cc":
+			m.Cc = appendHeader(m.Cc, h.Value)
+		case "message-id":
+			m.MessageID = strings.TrimSpace(h.Value)
+		case "references":
+			m.References = h.Value
+		case "date":
+			m.Date = h.Value
 		case "subject":
 			m.Subject = h.Value
 		}
 	}
 	for _, s := range l.LabelIds {
 		switch s {
+		case "INBOX":
+			m.Inbox = true
+		case "TRASH":
+			m.Trashed = true
+		case "DRAFT":
+			m.Draft = true
+		case "SENT":
+			m.Sent = true
+		case "SPAM":
+			m.Spam = true
 		case "STARRED":
 			m.Star = true
 		case "UNREAD":
@@ -104,6 +136,9 @@ func (g gmail) request(ctx context.Context, path string, dst any) error {
 		return errors.New("Gmail connection failed")
 	}
 	defer r.Body.Close()
+	if r.StatusCode == 404 && strings.HasPrefix(path, "history?") {
+		return errExpiredHistory
+	}
 	if r.StatusCode != 200 {
 		return fmt.Errorf("Gmail returned HTTP %d", r.StatusCode)
 	}
@@ -118,18 +153,8 @@ type batch struct {
 
 func (g gmail) load(ctx context.Context, out chan<- batch) {
 	for i, tab := range tabs {
-		var list struct{ Messages []struct{ ID string } }
-		b := batch{tab: i}
-		b.err = g.get(ctx, "?maxResults=8&q="+url.QueryEscape("in:inbox category:"+strings.ToLower(tab)), &list)
-		if b.err == nil {
-			for _, ref := range list.Messages {
-				var l letter
-				if b.err = g.get(ctx, "/"+url.PathEscape(ref.ID)+"?format=full", &l); b.err != nil {
-					break
-				}
-				b.mail = append(b.mail, l.parse(i))
-			}
-		}
+		page := g.threadPage(ctx, url.Values{"maxResults": {"8"}, "q": {"in:inbox category:" + strings.ToLower(tab)}}, i)
+		b := batch{tab: i, mail: page.mail, err: page.err}
 		select {
 		case out <- b:
 		case <-ctx.Done():

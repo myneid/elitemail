@@ -1,0 +1,177 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"mime"
+	"net/mail"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// Only the terminal decides how to deliver a notification.
+func mailBell(tmux bool, preview string) string {
+	if preview == "" {
+		preview = "New mail"
+	}
+	wrap := func(s string) string {
+		seq := "\x1b]7501;" + s + "\x1b\\"
+		if tmux {
+			return "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\"
+		}
+		return seq
+	}
+	return wrap("state=done:id=elitemail:app=EliteMail:msg="+base64.StdEncoding.EncodeToString([]byte(preview))) + wrap("state=clear:id=elitemail")
+}
+
+type mailCheck struct {
+	preview string
+	cursor  string
+	arrived bool
+	err     error
+}
+type checkDue string
+
+// Begin at the current mailbox position, not the oldest cached message.
+func (g gmail) changes(ctx context.Context, cursor string, previews bool) mailCheck {
+	if cursor == "" {
+		var profile struct{ HistoryID string }
+		err := g.request(ctx, "profile?fields=historyId", &profile)
+		return mailCheck{cursor: profile.HistoryID, err: err}
+	}
+	q := url.Values{"startHistoryId": {cursor}, "historyTypes": {"messageAdded"}, "labelId": {"INBOX"}, "fields": {"historyId,nextPageToken,history(messagesAdded(message(id,labelIds)))"}}
+	arrived := false
+	var ids []string
+	seen := map[string]bool{}
+	for {
+		var page struct {
+			HistoryID, NextPageToken string
+			History                  []struct {
+				MessagesAdded []struct {
+					Message struct {
+						ID       string
+						LabelIDs []string
+					}
+				}
+			}
+		}
+		err := g.request(ctx, "history?"+q.Encode(), &page)
+		if errors.Is(err, errExpiredHistory) {
+			return g.changes(ctx, "", previews)
+		}
+		if err != nil || page.HistoryID == "" {
+			return mailCheck{cursor: cursor, err: err}
+		}
+		for _, h := range page.History {
+			for _, added := range h.MessagesAdded {
+				labels := added.Message.LabelIDs
+				if slices.Contains(labels, "INBOX") && !slices.Contains(labels, "DRAFT") && !slices.Contains(labels, "SENT") {
+					arrived = true
+					if id := added.Message.ID; previews && validID.MatchString(id) && !seen[id] {
+						seen[id] = true
+						ids = append(ids, id)
+					}
+				}
+			}
+		}
+		if page.NextPageToken == "" {
+			return mailCheck{cursor: page.HistoryID, arrived: arrived, preview: g.notificationText(ctx, ids)}
+		}
+		q.Set("pageToken", page.NextPageToken)
+	}
+}
+
+var errExpiredHistory = errors.New("expired Gmail history cursor")
+
+func (s *screen) checkMail(cursor string) tea.Cmd {
+	previews := !s.privateAlerts
+	return func() tea.Msg { return s.reader.changes(s.ctx, cursor, previews) }
+}
+func (s *screen) afterCheck(x mailCheck) tea.Cmd {
+	delay := 30 * time.Second
+	if x.err != nil {
+		delay = 2 * time.Minute
+	}
+	next := tea.Tick(delay, func(time.Time) tea.Msg { return checkDue(x.cursor) })
+	if !x.arrived || x.err != nil {
+		return next
+	}
+	return tea.Batch(next, tea.Raw(mailBell(os.Getenv("TMUX") != "", x.preview)), s.sync())
+}
+
+// Strip terminal controls, bidi overrides and line breaks before base64 encoding.
+func bellField(raw string, limit int) string {
+	if decoded, err := new(mime.WordDecoder).DecodeHeader(raw); err == nil {
+		raw = decoded
+	}
+	raw = strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, raw)
+	text := strings.Join(strings.Fields(raw), " ")
+	runes := []rune(text)
+	if len(runes) > limit {
+		return string(runes[:limit-1]) + "…"
+	}
+	return text
+}
+
+func (g gmail) notificationText(parent context.Context, ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	q := url.Values{"format": {"metadata"}, "metadataHeaders": {"From", "Subject"}, "fields": {"payload(headers(name,value))"}}
+	var lines []string
+	for i := len(ids) - 1; i >= max(0, len(ids)-3); i-- {
+		var l letter
+		if g.get(ctx, "/"+ids[i]+"?"+q.Encode(), &l) != nil {
+			continue
+		}
+		var from, subject string
+		for _, h := range l.Payload.Headers {
+			switch strings.ToLower(h.Name) {
+			case "from":
+				from = h.Value
+				if a, err := mail.ParseAddress(from); err == nil {
+					from = a.Name
+					if from == "" {
+						from = a.Address
+					}
+				}
+			case "subject":
+				subject = h.Value
+			}
+		}
+		from = bellField(from, 48)
+		subject = bellField(subject, 108)
+		if from == "" && subject == "" {
+			continue
+		}
+		if from == "" {
+			from = "Unknown sender"
+		}
+		if subject == "" {
+			subject = "(no subject)"
+		}
+		lines = append(lines, from+" — "+subject)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	if extra := len(ids) - len(lines); extra > 0 {
+		lines = append(lines, fmt.Sprintf("+%d more", extra))
+	}
+	return strings.Join(lines, "  •  ")
+}

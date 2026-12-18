@@ -4,10 +4,16 @@ import (
 	tea "charm.land/bubbletea/v2"
 	lip "charm.land/lipgloss/v2"
 	"context"
+	"image"
 	"strings"
 )
 
 type screen struct {
+	account       string
+	draft         *editor
+	privateAlerts bool
+	actionState
+	htmlState
 	model
 	w, h    int
 	ctx     context.Context
@@ -28,6 +34,10 @@ func (s *screen) next() tea.Cmd {
 	}
 }
 func (s *screen) sync() tea.Cmd {
+	if s.busyAction || s.confirmID != "" {
+		s.deferredRefresh = true
+		return nil
+	}
 	if !s.live || s.updates != nil {
 		return nil
 	}
@@ -36,9 +46,24 @@ func (s *screen) sync() tea.Cmd {
 	go s.reader.load(s.ctx, s.updates)
 	return s.next()
 }
-func (s *screen) Init() tea.Cmd { return s.sync() }
-func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (s *screen) Init() tea.Cmd {
+	if !s.live {
+		return nil
+	}
+	return tea.Batch(s.sync(), s.checkMail(""), func() tea.Msg { return s.reader.labels(s.ctx) })
+}
+func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if handled, cmd := s.threadInput(msg); handled {
+		return s, cmd
+	}
+	if handled, cmd := s.htmlAction(msg); handled {
+		return s, cmd
+	}
 	switch x := msg.(type) {
+	case checkDue:
+		return s, s.checkMail(string(x))
+	case mailCheck:
+		return s, s.afterCheck(x)
 	case tea.WindowSizeMsg:
 		s.w = x.Width
 		s.h = x.Height
@@ -106,16 +131,32 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if x.tab == len(tabs)-1 {
 			s.updates = nil
-			return s, nil
+			return s, s.prepare()
 		}
-		return s, s.next()
+		return s, tea.Batch(s.next(), s.prepare())
 	}
-	return s, nil
+	return s, s.prepare()
 }
 func (s *screen) View() tea.View {
+	if s.draft != nil {
+		v := tea.NewView(s.draft.view(s.w, s.h, s.account, s.writable))
+		v.AltScreen = true
+		// Keep the Kitty upload alive while the editor covers the reader.
+		// An empty clip hides every placement without dropping the picture.
+		if p := s.current; p != nil && !p.failed {
+			pic := p.pic
+			pic.Height = s.heightFor(p)
+			pic.Clip = &image.Rectangle{}
+			v.Images = []tea.Image{pic}
+		}
+		return v
+	}
+	s.imageShowing = s.current != nil && !s.current.failed && !s.search
 	v := tea.NewView(strings.ReplaceAll(s.view(s.w, s.h), "\r\n", "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
+	s.drawHTML(&v)
+	s.actionFooter(&v)
 	return v
 }
 

@@ -1,7 +1,10 @@
 package main
 
 func (m model) columns(w int) (left, mid int) {
-	if w >= 100 && !m.hidden {
+	if m.wide && m.reading {
+		return 0, 0
+	}
+	if (w >= 100 || m.expanded && w >= 50 && !m.reading) && !m.hidden {
 		left = 17
 	}
 	if w-left >= 69 {
@@ -29,8 +32,13 @@ func (m *model) click(x, y, w, h int) {
 	left, mid := m.columns(w)
 	switch {
 	case x < left:
-		if y >= 3 && y < 3+len(folders) {
-			m.folder = y - 3
+		if y >= 3 && y-3+m.folderTop < m.sidebarRows() {
+			idx := m.sidebarIndex(y - 3 + m.folderTop)
+			if idx < 0 {
+				m.toggleTags(h)
+				return
+			}
+			m.folder = idx
 			m.reset()
 		}
 	case x < left+mid:
@@ -66,7 +74,7 @@ func (m *model) apply(b batch) {
 		}
 	}
 	m.mail = rows
-	if m.folder != 0 || m.tab == b.tab {
+	if m.folder == 0 && m.tab == b.tab {
 		m.scroll = 0
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 )
 
@@ -21,9 +22,26 @@ func main() {
 func run() error {
 	live := flag.Bool("live", false, "read Gmail with ELITEMAIL_ACCESS_TOKEN")
 	config := flag.String("config", "", "optional TOML settings file")
+	reauth := flag.Bool("reauth", false, "choose a new Google account with -login")
 	login := flag.String("login", "", "sign in with a Google Desktop OAuth JSON file")
 	noCache := flag.Bool("no-cache", false, "do not read or write the local mail cache")
+	renderer := flag.String("renderer", "", "absolute path to trusted local HTML helper")
+	kitty := flag.Bool("kitty", false, "force Kitty graphics for HTML")
+	remote := flag.Bool("remote-images", false, "load remote images on opening a message")
+	write := flag.Bool("write", false, "enable sending, archive and Trash (default on with -login; -write=false for read-only)")
+	privateAlerts := flag.Bool("private-alerts", false, "use generic new-mail alerts without sender or subject")
 	flag.Parse()
+	if *login != "" {
+		explicit := false
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "write" {
+				explicit = true
+			}
+		})
+		if !explicit {
+			*write = true
+		}
+	}
 	var opts struct {
 		Hide bool `toml:"hide_sidebar"`
 		Tab  int  `toml:"start_tab"`
@@ -37,10 +55,16 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	app := &screen{ctx: ctx, model: m}
+	if *renderer != "" && !strings.HasPrefix(*renderer, "/") {
+		return fmt.Errorf("renderer needs an absolute path")
+	}
+	app.privateAlerts = *privateAlerts
+	app.helper = *renderer
+	app.remote = *remote
 	if *live || *login != "" {
-		app.model = model{live: true}
+		app.model = model{live: true, writable: *write}
 		if *login != "" {
-			g, err := signIn(ctx, *login)
+			g, err := signIn(ctx, *login, *write, *reauth)
 			if err != nil {
 				return err
 			}
@@ -52,8 +76,9 @@ func run() error {
 			}
 			app.reader = newGmail(token)
 		}
+		account, e := app.reader.account(ctx)
+		app.account = account
 		if !*noCache {
-			account, e := app.reader.account(ctx)
 			root, re := os.UserCacheDir()
 			if e == nil && re == nil {
 				app.store, e = openStore(root, account)
@@ -67,6 +92,10 @@ func run() error {
 	}
 	app.hidden = opts.Hide
 	app.tab = max(0, min(3, opts.Tab-1))
-	_, err := tea.NewProgram(app, tea.WithContext(ctx)).Run()
+	options := []tea.ProgramOption{tea.WithContext(ctx)}
+	if *kitty {
+		options = append(options, tea.WithImageProtocol(tea.ImageProtocolKitty))
+	}
+	_, err := tea.NewProgram(app, options...).Run()
 	return err
 }

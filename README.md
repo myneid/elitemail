@@ -14,14 +14,22 @@ Use Go 1.26+ and run:
 Optional: make cross builds static Linux and native macOS binaries for amd64
 and arm64. Local binaries are unsigned; this is not a packaged release.
 
+## Conversations
+
+Gmail thread IDs group related replies into one row. A count appears beside
+the participants. The newest message opens first; click a collapsed header or
+use [ for older and ] for newer replies. Search includes earlier messages.
+Unread badges count loaded conversations, not individual replies. Archive and
+Trash target only the expanded message. Try “Review notes” in the offline demo.
+
 ## Keys
 
 - 1–4 or Tab: Primary, Social, Updates, Forums
 - j/k or arrow keys: select a message; Enter to read, j/k to scroll, Esc to return
-- b: toggle folders on wide screens; f: cycle Inbox, Starred, Unread, All loaded
+- b: toggle folders on wide screens; f: cycle folders. Live mode includes All Mail, Sent, Trash and custom Gmail labels. Click All Tags or press t to expand custom labels. Scroll over the sidebar to reveal more. Press w for a full-width reader; Esc returns to the list.
 - /: filter the current view; Enter applies, Esc clears
 - Click a tab, folder or message to select it. Scroll over the list or reader.
-- r: refresh all four categories in live mode
+- r: refresh categories or the selected folder; n: next folder page
 - q: quit outside search
 
 At fewer than 69 columns, Enter switches from list to reader.
@@ -35,8 +43,7 @@ On a computer with a browser, run:
     ./bin/elitemail -login /path/to/desktop-client.json
 
 The app opens the system browser and receives the authorization code on a
-temporary loopback listener. Sign in on the same machine. The only requested
-scope is gmail.readonly. Tokens are kept in memory for this session only.
+temporary loopback listener. Sign in on the same machine. Desktop login defaults to gmail.modify for sending, archive and Trash. Use -write=false for gmail.readonly. EliteMail saves only the refresh token in a private plaintext file (0600) under the OS user config directory in elitemail/sessions, separately per client path, client ID and scope. Protect this directory like a password. Use -reauth with -login to replace the saved login or switch accounts.
 For a headless host, an existing short-lived Gmail read-only OAuth token in
 ELITEMAIL_ACCESS_TOKEN also works with ./bin/elitemail -live. Avoid pasting
 credentials in shell history, screenshots or issue reports.
@@ -49,11 +56,63 @@ lookup precede cache loading; this is not an offline login. After loading
 cached rows the app refreshes in the background. A failed category keeps
 its last good snapshot. Demo mode does not read this cache.
 
-The Gmail adapter uses GET only, up to eight messages per category.
-Counts, search and folder filters only cover those messages. No sending,
-marking read or fetching external images. HTML-only messages show snippets.
+By default the Gmail adapter uses GET only, up to eight conversations per category.
+
+### Optional actions
+
+Run with -login PATH for write access. The first time, Google may ask for consent.
+Token-only -live stays read-only by default. With -live -write the supplied token must already have that permission.
+
+- a removes INBOX from the selected message immediately. It remains in All Mail.
+- d asks before moving one message to Trash. Press y to confirm or Esc to cancel.
+- No permanent delete or thread-wide operation. Drafts and trashed messages are excluded.
+- Actions wait for a successful response and are unavailable during synchronization.
+
+Inbox counts cover loaded messages. Other folders fetch their own pages of eight. Search filters the loaded view. No marking read or loading external images by default. HTML-only messages show
+snippets unless a renderer is configured.
+
+## Optional HTML preview
+
+Pass -renderer /absolute/path/to/helper to enable a trusted local renderer.
+The helper receives private HTML on stdin. No renderer is bundled yet.
+Its arguments are width and height in cells, zero-based page, and a 0/1
+remote-image flag. It returns JSON with a base64 PNG, Last (zero-based),
+Loaded (image count), optional Rows (rendered height in terminal cells, up to 100 for scrolling), and Links (URL, Label and Boxes of [left,top,right,bottom]
+in page-relative cells). Use -kitty to force Kitty graphics.
+Remote images require -remote-images or I and opening a message; image
+requests can reveal that you opened it. Use a helper that enforces this policy.
+
+- h: switch between text and HTML; Enter then j/k: scroll HTML; PgUp/PgDown move by a screen
+- Click a link or press l to inspect the destination, j/k to change selection,
+  Enter to open in the host browser, Esc to cancel.
 
 ## Roadmap
 
-Threaded conversations, full mailbox search, optional HTML and link handling,
+Full mailbox search, bundled cross-platform HTML rendering,
 accessible themes and signed distribution.
+
+## New mail
+
+While running in live mode, EliteMail checks Gmail history every 30 seconds
+(backing off on errors). Startup establishes a silent baseline. A batch of
+new incoming inbox messages triggers one OSC 7501 status notification,
+then clears only the EliteMail status. The terminal controls notification
+delivery. Previews include sender and subject for up to three arrivals, newest first.
+Only headers are fetched for notifications, never message bodies. Previews may
+appear on a lock screen. Use -private-alerts to skip header lookups and emit
+only "New mail". The app never contacts a notification relay directly.
+Inside tmux, OSC forwarding requires passthrough and an attached terminal.
+
+### Writing mail
+
+Press **c** to compose. From the list use **R** to reply or **A** to reply
+all (**r** still refreshes the list). While reading, **r** replies and
+**Enter** replies to all. Use **[** or **]** to select a message first.
+Reply honors Reply-To. Reply All adds the other To/Cc addresses in Cc,
+excluding your signed-in address and duplicates. Check any aliases yourself.
+
+Tab / Shift+Tab moves between To, Cc, Subject and the plain-text body.
+Separate addresses with commas. Esc cancels; confirm with y to discard edits.
+Drafts live in memory only and are lost on exit. In writable sessions,
+Ctrl+S reviews the outgoing message, arrows scroll, Esc returns to editing,
+and **y** confirms sending. Changing the reply subject starts a new thread.
