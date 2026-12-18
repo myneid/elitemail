@@ -5,3 +5,4 @@
 *.json
 *.toml
 .DS_Store
+/renderer/preview-webkit
