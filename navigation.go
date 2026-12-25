@@ -44,6 +44,10 @@ func (m *model) click(x, y, w, h int) (selected bool) {
 				m.selectAccount(e.index)
 			case entryTags:
 				m.toggleTags(h)
+			case entrySettings:
+				// The model cannot open the modal itself; the screen does it
+				// once this click has been applied.
+				m.settingsRequested = true
 			case entryFolder:
 				m.folder = e.index
 				m.reset()

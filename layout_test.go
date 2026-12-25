@@ -13,15 +13,15 @@ func TestAllTags(t *testing.T) {
 	if strings.Contains(v, "Example label") || !strings.Contains(v, "All Tags") || !strings.Contains(v, "All Mail") {
 		t.Fatal("collapsed")
 	}
-	m.click(2, 3+len(system), 120, 30)
+	m.click(2, m.sidebarY(entryTags, 0), 120, 30)
 	if !m.tagsOpen || !strings.Contains(m.view(120, 30), "Example label") {
 		t.Fatal("expand")
 	}
-	m.click(2, 4+len(system), 120, 30)
+	m.click(2, m.sidebarY(entryFolder, len(system)), 120, 30)
 	if m.spec(m.folder).id != "label_1" {
 		t.Fatal("selection")
 	}
-	m.click(2, 3+len(system), 120, 30)
+	m.click(2, m.sidebarY(entryTags, 0), 120, 30)
 	if m.tagsOpen || m.spec(m.folder).id != "label_1" {
 		t.Fatal("collapse lost selection")
 	}

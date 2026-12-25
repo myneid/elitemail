@@ -19,17 +19,21 @@ type mailbox struct {
 	email, label string
 	g            gmail
 	// write is true when this account consented to the gmail.modify scope.
-	write      bool
-	signature  string
-	sigFailed  bool
-	store      *snapshot
-	custom     []folderSpec
-	labelError bool
-	cursor     string
-	tokens     [4]string
-	pending    [4]bool
-	errors     [4]error
-	pages      map[int]folderPage
+	write bool
+	// nameOverride and sigOverride come from the account settings and win
+	// over the address-derived label and the signature Gmail reports.
+	nameOverride string
+	sigOverride  string
+	signature    string
+	sigFailed    bool
+	store        *snapshot
+	custom       []folderSpec
+	labelError   bool
+	cursor       string
+	tokens       [4]string
+	pending      [4]bool
+	errors       [4]error
+	pages        map[int]folderPage
 }
 
 func (b *mailbox) page(i int) folderPage {
@@ -57,14 +61,42 @@ func shortLabel(email string) string {
 func labelAccounts(boxes []*mailbox) {
 	counts := map[string]int{}
 	for _, b := range boxes {
-		counts[strings.ToLower(shortLabel(b.email))]++
+		if b.nameOverride == "" {
+			counts[strings.ToLower(shortLabel(b.email))]++
+		}
 	}
 	for _, b := range boxes {
+		// A name chosen in settings is used as written; only derived labels
+		// fall back to the full address to stay distinguishable.
+		if b.nameOverride != "" {
+			b.label = b.nameOverride
+			continue
+		}
 		b.label = shortLabel(b.email)
 		if counts[strings.ToLower(b.label)] > 1 {
 			b.label = b.email
 		}
 	}
+}
+
+// sig is the signature this account actually signs with: the override from
+// settings when set, otherwise whatever Gmail reported.
+func (b *mailbox) sig() string {
+	if b.sigOverride != "" {
+		return b.sigOverride
+	}
+	return b.signature
+}
+
+// signatureMissing reports a signature the user should know about: Gmail
+// failed and no local override covers for it.
+func (b *mailbox) signatureMissing() bool { return b.sigFailed && b.sigOverride == "" }
+
+// applySettings copies the saved per-account preferences onto a mailbox.
+func (b *mailbox) applySettings(r accountRecord) {
+	b.nameOverride = r.Label
+	b.sigOverride = r.Signature
+	b.write = b.write && r.Scope != readScope
 }
 
 type accountRecord struct {
@@ -73,6 +105,28 @@ type accountRecord struct {
 	ClientID string `json:"client_id"`
 	Scope    string `json:"scope"`
 	File     string `json:"file"`
+	// Label renames the account in the sidebar and message tags.
+	Label string `json:"label,omitempty"`
+	// Signature replaces the one Gmail reports for this address.
+	Signature string `json:"signature,omitempty"`
+}
+
+func (r accountRecord) writable() bool { return r.Scope != readScope }
+
+// access describes the account's consented scope in the settings list.
+func (r accountRecord) access() string {
+	if r.writable() {
+		return "read+write"
+	}
+	return "read-only"
+}
+
+// name is what settings shows for the account before any renaming.
+func (r accountRecord) name() string {
+	if r.Label != "" {
+		return r.Label
+	}
+	return shortLabel(r.Email)
 }
 
 func absPath(p string) string {
@@ -163,6 +217,40 @@ func rememberAccount(r accountRecord) error {
 	return saveRegistry(append(list, r))
 }
 
+// findAccount returns the saved record for one address, or nil.
+func findAccount(email string) (*accountRecord, error) {
+	list, err := loadRegistry()
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if strings.EqualFold(list[i].Email, email) {
+			return &list[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// editAccount rewrites one saved account in place. The callback only sees
+// the fields settings is allowed to change, so a bad edit cannot corrupt
+// the OAuth client or token file a login depends on.
+func editAccount(email string, apply func(label, signature *string)) (accountRecord, error) {
+	list, err := loadRegistry()
+	if err != nil {
+		return accountRecord{}, err
+	}
+	for i := range list {
+		if !strings.EqualFold(list[i].Email, email) {
+			continue
+		}
+		label, signature := list[i].Label, list[i].Signature
+		apply(&label, &signature)
+		list[i].Label, list[i].Signature = strings.TrimSpace(clean(label)), signature
+		return list[i], saveRegistry(list)
+	}
+	return accountRecord{}, errors.New(email + " is not signed in")
+}
+
 func forgetAccount(email string) (bool, error) {
 	list, err := loadRegistry()
 	if err != nil {
@@ -241,6 +329,16 @@ func openAccount(ctx context.Context, r accountRecord) (*mailbox, error) {
 	return &mailbox{email: r.Email, g: signedClient(ctx, cfg, file, t)}, nil
 }
 
+// recordFor finds one account in a loaded registry.
+func recordFor(records []accountRecord, email string) accountRecord {
+	for _, r := range records {
+		if strings.EqualFold(r.Email, email) {
+			return r
+		}
+	}
+	return accountRecord{Email: email, Scope: readScope}
+}
+
 // prepareAccount fills in the details that need a live Gmail call: the
 // verified address, the account signature and its private cache.
 func prepareAccount(ctx context.Context, b *mailbox, noCache bool) error {
@@ -287,11 +385,14 @@ func describeAccounts(list []accountRecord) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d signed-in Gmail account(s):\n", len(list))
 	for _, r := range list {
-		access := "read-only"
-		if r.Scope != readScope {
-			access = "read and write"
+		fmt.Fprintf(&b, "  %s  ·  %s", r.Email, r.access())
+		if r.Label != "" {
+			fmt.Fprintf(&b, "  ·  shown as %q", r.Label)
 		}
-		fmt.Fprintf(&b, "  %s  ·  %s\n", r.Email, access)
+		if r.Signature != "" {
+			fmt.Fprint(&b, "  ·  custom signature")
+		}
+		fmt.Fprintln(&b)
 	}
 	return b.String()
 }

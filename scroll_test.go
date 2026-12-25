@@ -91,7 +91,7 @@ func TestFolderSync(t *testing.T) {
 		}
 	}
 	s.folderTop = 3
-	s.click(3, 3, 120, 30)
+	s.click(3, s.sidebarY(entryFolder, 3), 120, 30)
 	if s.folder != 3 {
 		t.Fatal("scrolled sidebar")
 	}

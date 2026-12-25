@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -58,12 +59,7 @@ func callback(state string, ch chan<- string) http.HandlerFunc {
 // addAccount runs a fresh Google consent and registers the result as an
 // additional account. Existing accounts are left untouched.
 func addAccount(parent context.Context, path string, write, manual bool) (*mailbox, error) {
-	cfg, err := desktop(path)
-	if err != nil {
-		return nil, err
-	}
-	cfg.Scopes = []string{scopeFor(write)}
-	abs, err := filepath.Abs(path)
+	cfg, err := clientConfig(path, write)
 	if err != nil {
 		return nil, err
 	}
@@ -71,29 +67,56 @@ func addAccount(parent context.Context, path string, write, manual bool) (*mailb
 	if err != nil {
 		return nil, err
 	}
-	if token.RefreshToken == "" {
-		return nil, errors.New("Google did not return a refresh token; try again")
+	b, _, err := registerToken(parent, cfg, path, token)
+	return b, err
+}
+
+// clientConfig reads a Desktop OAuth client file and scopes it for the
+// access level being requested.
+func clientConfig(path string, write bool) (oauth2.Config, error) {
+	cfg, err := desktop(path)
+	if err != nil {
+		return oauth2.Config{}, err
+	}
+	cfg.Scopes = []string{scopeFor(write)}
+	return cfg, nil
+}
+
+// registerToken turns a completed consent into a saved account: it asks
+// Gmail who signed in, stores the refresh token under that address and
+// records the account. Callers get back a ready mailbox.
+func registerToken(parent context.Context, cfg oauth2.Config, clientPath string, token *oauth2.Token) (*mailbox, accountRecord, error) {
+	if token == nil || token.RefreshToken == "" {
+		return nil, accountRecord{}, errors.New("Google did not return a refresh token; try again")
+	}
+	abs, err := filepath.Abs(clientPath)
+	if err != nil {
+		return nil, accountRecord{}, err
 	}
 	dir, err := sessionDir()
 	if err != nil {
-		return nil, err
+		return nil, accountRecord{}, err
 	}
 	// Ask Gmail which account consented before choosing its token file.
 	probe := newGmail(token.AccessToken)
 	email, err := probe.account(parent)
 	if err != nil {
-		return nil, errors.New("signed in, but Gmail did not return the account address")
+		return nil, accountRecord{}, errors.New("signed in, but Gmail did not return the account address")
 	}
 	name := accountSessionFile(cfg, email)
 	file := filepath.Join(dir, name)
 	if err := saveRefresh(file, token.RefreshToken); err != nil {
-		return nil, err
+		return nil, accountRecord{}, err
 	}
 	record := accountRecord{Email: email, Client: abs, ClientID: cfg.ClientID, Scope: cfg.Scopes[0], File: name}
-	if err := rememberAccount(record); err != nil {
-		return nil, err
+	// An account being re-authorised keeps the label and signature it had.
+	if existing, err := findAccount(email); err == nil && existing != nil {
+		record.Label, record.Signature = existing.Label, existing.Signature
 	}
-	return &mailbox{email: email, g: signedClient(parent, cfg, file, token)}, nil
+	if err := rememberAccount(record); err != nil {
+		return nil, accountRecord{}, err
+	}
+	return &mailbox{email: email, g: signedClient(parent, cfg, file, token)}, record, nil
 }
 
 // adoptLegacy migrates the original single-account session file into the
@@ -137,54 +160,124 @@ func adoptLegacy(parent context.Context, path string, write bool) (*mailbox, err
 	return b, rememberAccount(accountRecord{Email: email, Client: abs, ClientID: cfg.ClientID, Scope: cfg.Scopes[0], File: name})
 }
 
-func consent(parent context.Context, cfg oauth2.Config, manual bool) (*oauth2.Token, error) {
+// consentWindow is how long Google has to come back with a code.
+const consentWindow = 3 * time.Minute
+
+// pendingAuth is a consent that has been started but not yet completed.
+// Splitting the flow in two lets the TUI show the sign-in link straight
+// away and only then block on the browser.
+type pendingAuth struct {
+	cfg      oauth2.Config
+	link     string
+	state    string
+	verifier string
+	listener net.Listener
+	srv      *http.Server
+	codes    chan string
+	done     chan struct{}
+	once     sync.Once
+}
+
+// beginConsent reserves the loopback redirect and builds the sign-in link.
+// It does not wait for the user.
+func beginConsent(cfg oauth2.Config, manual bool) (*pendingAuth, error) {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
-	cfg.RedirectURL = "http://" + l.Addr().String() + "/callback"
-	state, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
-	defer l.Close()
-	link := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent select_account"))
-	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
-	defer cancel()
-	fmt.Fprintln(os.Stderr, "Sign in with Google within three minutes:\n"+link)
-	var code string
+	p := &pendingAuth{cfg: cfg, state: oauth2.GenerateVerifier(), verifier: oauth2.GenerateVerifier(), listener: l, done: make(chan struct{})}
+	p.cfg.RedirectURL = "http://" + l.Addr().String() + "/callback"
+	p.link = p.cfg.AuthCodeURL(p.state, oauth2.S256ChallengeOption(p.verifier), oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent select_account"))
 	if manual {
-		// Only need the ephemeral redirect address, not a local server.
+		// Only the ephemeral redirect address is needed, not a local server.
 		l.Close()
-		code, err = manualCode(ctx, cfg.RedirectURL, state)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		ch := make(chan string, 1)
-		srv := http.Server{Handler: callback(state, ch), ReadHeaderTimeout: 5 * time.Second}
-		defer srv.Close()
-		go srv.Serve(l)
-		open := "xdg-open"
-		if runtime.GOOS == "darwin" {
-			open = "open"
-		}
-		fmt.Fprintln(os.Stderr, "Use the link on this machine, or restart with -no-browser for another device.")
-		cmd := exec.CommandContext(ctx, open, link)
-		if cmd.Start() == nil {
-			go cmd.Wait()
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case code = <-ch:
-		}
+		p.listener = nil
+		return p, nil
 	}
+	p.codes = make(chan string, 1)
+	p.srv = &http.Server{Handler: callback(p.state, p.codes), ReadHeaderTimeout: 5 * time.Second}
+	go p.srv.Serve(l)
+	return p, nil
+}
+
+// close releases the redirect listener and releases anything blocked in
+// wait, so abandoning a sign-in does not leave a goroutine parked for the
+// rest of the consent window.
+func (p *pendingAuth) close() {
+	p.once.Do(func() {
+		close(p.done)
+		if p.srv != nil {
+			p.srv.Close()
+		}
+		if p.listener != nil {
+			p.listener.Close()
+		}
+	})
+}
+
+func (p *pendingAuth) redirect() string { return p.cfg.RedirectURL }
+
+func (p *pendingAuth) exchange(ctx context.Context, code string) (*oauth2.Token, error) {
 	if code == "" {
 		return nil, errors.New("sign-in cancelled")
 	}
-	token, err := cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+	token, err := p.cfg.Exchange(ctx, code, oauth2.VerifierOption(p.verifier))
 	if err != nil {
 		return nil, errors.New("Google OAuth exchange failed")
 	}
 	return token, nil
+}
+
+// wait blocks until the browser hits the loopback redirect, then exchanges
+// the code. It is only valid for the browser flow.
+func (p *pendingAuth) wait(parent context.Context) (*oauth2.Token, error) {
+	if p.codes == nil {
+		return nil, errors.New("this sign-in needs the pasted redirect address")
+	}
+	ctx, cancel := context.WithTimeout(parent, consentWindow)
+	defer cancel()
+	select {
+	case <-ctx.Done():
+		return nil, errors.New("sign-in timed out")
+	case <-p.done:
+		return nil, errors.New("sign-in cancelled")
+	case code := <-p.codes:
+		return p.exchange(ctx, code)
+	}
+}
+
+// openBrowser asks the desktop to show the sign-in page. A failure is not
+// fatal: the caller always has the link to open by hand.
+func openBrowser(ctx context.Context, link string) {
+	open := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		open = "open"
+	}
+	cmd := exec.CommandContext(ctx, open, link)
+	if cmd.Start() == nil {
+		go cmd.Wait()
+	}
+}
+
+func consent(parent context.Context, cfg oauth2.Config, manual bool) (*oauth2.Token, error) {
+	p, err := beginConsent(cfg, manual)
+	if err != nil {
+		return nil, err
+	}
+	defer p.close()
+	ctx, cancel := context.WithTimeout(parent, consentWindow)
+	defer cancel()
+	fmt.Fprintln(os.Stderr, "Sign in with Google within three minutes:\n"+p.link)
+	if manual {
+		code, err := manualCode(ctx, p.redirect(), p.state)
+		if err != nil {
+			return nil, err
+		}
+		return p.exchange(ctx, code)
+	}
+	fmt.Fprintln(os.Stderr, "Use the link on this machine, or restart with -no-browser for another device.")
+	openBrowser(ctx, p.link)
+	return p.wait(parent)
 }
 
 func redirectCode(raw, redirect, state string) (string, error) {

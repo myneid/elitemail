@@ -21,6 +21,9 @@ type model struct {
 	hidden, reading, search, live bool
 	query                         string
 	cacheError, cached            bool
+	// settingsRequested is set by a sidebar click and cleared by the screen
+	// when it opens the account settings modal.
+	settingsRequested bool
 }
 
 // The offline demo ships two accounts so merged and single views can be
@@ -424,6 +427,9 @@ func (m *model) view(w, h int) string {
 	}
 	if len(m.boxes) > 1 && !m.search && !m.showHeaders {
 		hint = " m accounts " + hint
+	}
+	if m.live && !m.search && !m.showHeaders {
+		hint = " , settings " + hint
 	}
 	out.WriteString("\r\n" + cell(hint, w, active))
 	return out.String()

@@ -90,6 +90,7 @@ const (
 	entryAccount
 	entryFolder
 	entryTags
+	entrySettings
 )
 
 type sidebarEntry struct {
@@ -108,6 +109,9 @@ func (m model) sidebar() []sidebarEntry {
 		for i, b := range m.boxes {
 			out = append(out, sidebarEntry{label: b.label, kind: entryAccount, index: i + 1})
 		}
+	}
+	if m.live {
+		out = append(out, sidebarEntry{label: "⚙ Settings", kind: entrySettings})
 	}
 	head := "FOLDERS"
 	if m.labelFailed() {
@@ -150,6 +154,8 @@ func (m model) entryStyle(e sidebarEntry) string {
 			return "1;97;44"
 		}
 		return accent
+	case entrySettings:
+		return "37"
 	}
 	if e.index == m.folder {
 		return "1;97;44"
@@ -238,6 +244,10 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.finishRead(r)
 		return s, nil
 	}
+	// The settings modal is on top of everything, so it sees input first.
+	if handled, cmd := s.panelInput(msg); handled {
+		return s, cmd
+	}
 	if handled, cmd := s.composeInput(msg); handled {
 		return s, cmd
 	}
@@ -313,6 +323,9 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				s.showHeaders = false
 			}
 			switch k {
+			case ",":
+				s.openPanel()
+				return s, nil
 			case "m":
 				if len(s.boxes) > 1 {
 					s.cycleAccount()
@@ -367,6 +380,11 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	old, box := s.folder, s.box
 	_, cmd := s.update(msg)
+	if s.settingsRequested {
+		s.settingsRequested = false
+		s.openPanel()
+		return s, cmd
+	}
 	if old != s.folder || box != s.box {
 		s.scrollToFolder(s.h)
 		return s, tea.Batch(cmd, s.fetchFolder(false, false))

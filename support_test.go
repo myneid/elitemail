@@ -1,6 +1,14 @@
 package main
 
-import "net/http"
+import (
+	"net/http"
+	"regexp"
+)
+
+var ansiCodes = regexp.MustCompile("\x1b\\[[0-9;]*m|\x1b\\][^\a\x1b]*(?:\a|\x1b\\\\)")
+
+// ansiless strips styling so a test can measure printed width.
+func ansiless(s string) string { return ansiCodes.ReplaceAllString(s, "") }
 
 // use attaches a single signed-in account to a test screen.
 func (s *screen) use(token, email string) *mailbox {
@@ -13,6 +21,21 @@ func (s *screen) use(token, email string) *mailbox {
 // marking reports whether a mark-read is in flight for the first account.
 func (s *screen) marking(id string) bool {
 	return s.readingIDs[readKey(s.boxes[0].email, 0, id)]
+}
+
+// sidebarY is the screen row of a sidebar entry, so click tests survive
+// changes to what the sidebar lists.
+func (m model) sidebarY(kind, index int) int {
+	for i, e := range m.sidebar() {
+		if e.kind != kind {
+			continue
+		}
+		if (kind == entryAccount || kind == entryFolder) && e.index != index {
+			continue
+		}
+		return i - m.folderTop + 2
+	}
+	return -1
 }
 
 // mock points every attached account at one transport and allows writes.

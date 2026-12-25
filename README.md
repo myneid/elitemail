@@ -35,10 +35,53 @@ Trash target the whole thread when you select a list row. Select an individual r
 - /: filter the current view; Enter applies, Esc clears
 - Click a tab, folder or message to select it. Scroll over the list or reader.
 - R: refresh categories or the selected folder; n: next page; 0: combined Inbox. New mail checks run every 30 seconds. Lists also refresh every five minutes when at the top and not reading, searching or editing.
+- m: next account; Alt+0–9: jump to an account, where Alt+0 is every account merged
+- , (comma): open account settings; Esc or , closes it
 - q: quit outside search
 
 At fewer than 69 columns, Enter switches from list to reader.
 Optional TOML: pass -config PATH with start_tab = 1 and hide_sidebar = false.
+
+## Accounts
+
+EliteMail signs in to several Gmail accounts at once. Each keeps its own
+refresh token, cache, folders and paging state; nothing is shared. The
+sidebar lists every account above the folders, plus **All accounts** for a
+merged view. Press m to step through them or Alt+0–9 to jump, where Alt+0
+is the merged view. While accounts are mixed, each row and the reader show
+which account a message arrived on.
+
+Replies are pinned to the account that received the message: the From
+header names that account and the signature is that account's. Ctrl+F in a
+new message cycles the From address; a reply keeps its account.
+
+### Settings
+
+Press `,` or click **⚙ Settings** in the sidebar for the account modal. It
+is the only place accounts change while EliteMail is running, and every
+edit is written to the account list on disk.
+
+- ↑↓ select, Enter edit, a add, x sign out, Esc close.
+- **Add** asks for a Desktop OAuth client JSON path and whether the account
+  gets read-only or read + write access, then opens Google. If the browser
+  does not open, the modal shows the link to use. Esc cancels. Adding an
+  account over SSH needs `-add-account PATH` with `-no-browser`, because
+  that flow reads the pasted redirect from the terminal.
+- **Shown as** renames the account in the sidebar and in message tags. Left
+  empty it falls back to the part of the address before the @, using the
+  whole address when two accounts would otherwise look the same.
+- **Signature** replaces the signature Gmail reports for that address. Left
+  empty EliteMail uses Gmail's. It applies to new mail and replies sent
+  from that account.
+- **Ctrl+U** re-runs Google consent for the selected account, which is the
+  only way to change the access it granted. The label and signature are
+  kept and the mail on screen stays put.
+- **x** signs an account out: its saved login is removed from this machine
+  and its mail leaves the view. Cached mail stays on disk until deleted.
+  The last open account cannot be signed out from inside the app.
+
+The same operations are available before start-up with `-add-account PATH`,
+`-remove-account ADDRESS` and `-accounts`.
 
 ## Experimental Gmail reader
 
