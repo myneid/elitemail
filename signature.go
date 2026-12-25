@@ -70,11 +70,11 @@ func (s *screen) signDraft() {
 		d.status = "Account unavailable"
 		return
 	}
-	if box.sigFailed {
-		d.status = "Gmail signature unavailable"
-	} else if box.signature != "" {
-		d.footer = "\n\n" + box.signature
+	if sig := box.sig(); sig != "" {
+		d.footer = "\n\n" + sig
 		d.fields[3] += d.footer
+	} else if box.signatureMissing() {
+		d.status = "Gmail signature unavailable"
 	}
 	if d.field == 3 {
 		d.pos = min(d.pos, max(0, len(d.fields[3])-len(d.footer)))

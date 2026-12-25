@@ -14,6 +14,11 @@ type screen struct {
 	generation    int
 	draft         *editor
 	privateAlerts bool
+	noCache       bool
+	// manualAuth means sign-in needs a pasted redirect, so the modal cannot
+	// complete one itself.
+	manualAuth bool
+	panel      accountPanel
 	actionState
 	htmlState
 	model
@@ -194,13 +199,44 @@ func (s *screen) View() tea.View {
 		}
 		return v
 	}
-	s.imageShowing = s.current != nil && !s.current.failed && !s.search
-	v := tea.NewView(strings.ReplaceAll(s.view(s.w, s.h), "\r\n", "\n"))
+	s.imageShowing = s.current != nil && !s.current.failed && !s.search && !s.panelActive()
+	backdrop := strings.ReplaceAll(s.view(s.w, s.h), "\r\n", "\n")
+	if s.panelActive() {
+		v := tea.NewView(overlay(backdrop, s.panelView(s.w, s.h), s.w, s.h))
+		v.AltScreen = true
+		v.MouseMode = tea.MouseModeCellMotion
+		// Hide any Kitty placement so the picture cannot sit on the modal.
+		if p := s.current; p != nil && !p.failed {
+			pic := p.pic
+			pic.Height = s.heightFor(p)
+			pic.Clip = &image.Rectangle{}
+			v.Images = []tea.Image{pic}
+		}
+		return v
+	}
+	v := tea.NewView(backdrop)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	s.drawHTML(&v)
 	s.actionFooter(&v)
 	return v
+}
+
+// overlay floats the modal in the middle of the mail view. Compositing on
+// a cell canvas keeps the styling of both layers intact, which splicing
+// styled strings by hand would not.
+func overlay(backdrop, box string, w, h int) string {
+	if w <= 0 || h <= 0 {
+		return box
+	}
+	bw, bh := lip.Width(box), lip.Height(box)
+	x, y := max(0, (w-bw)/2), max(0, (h-bh)/2)
+	// A Compositor honours each layer's position; Canvas.Compose would draw
+	// every layer at the origin and blank whatever the top layer misses.
+	return lip.NewCompositor(
+		lip.NewLayer(backdrop).Z(0),
+		lip.NewLayer(box).X(x).Y(y).Z(1),
+	).Render()
 }
 
 var palette = map[string]lip.Style{

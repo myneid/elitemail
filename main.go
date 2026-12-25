@@ -83,6 +83,8 @@ func run() error {
 		return fmt.Errorf("renderer needs an absolute path")
 	}
 	app.privateAlerts = *privateAlerts
+	app.noCache = *noCache
+	app.manualAuth = *noBrowser
 	app.helper = *renderer
 	if *worker != "" {
 		if !strings.HasPrefix(*worker, "/") || *renderer == "" {
@@ -185,20 +187,12 @@ func openMailboxes(ctx context.Context, login, add string, reauth, write, noCach
 		return nil, fmt.Errorf("every saved Gmail login failed; sign in again with -add-account PATH")
 	}
 	for _, b := range boxes {
-		b.write = write && accountScope(records, b.email) != readScope
+		b.write = write
+		b.applySettings(recordFor(records, b.email))
 		if err := prepareAccount(ctx, b, noCache); err != nil {
 			fmt.Fprintln(os.Stderr, "Account setup incomplete:", b.email, err)
 		}
 	}
 	labelAccounts(boxes)
 	return boxes, nil
-}
-
-func accountScope(records []accountRecord, email string) string {
-	for _, r := range records {
-		if strings.EqualFold(r.Email, email) {
-			return r.Scope
-		}
-	}
-	return readScope
 }
