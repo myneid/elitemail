@@ -26,6 +26,7 @@ func run() error {
 	reauth := flag.Bool("reauth", false, "sign in again with -login instead of resuming")
 	login := flag.String("login", "", "sign in with a Google Desktop OAuth JSON file")
 	add := flag.String("add-account", "", "add another Gmail account using a Desktop OAuth JSON file")
+	addSaved := flag.Bool("add", false, "add another Gmail account, reusing the saved OAuth client")
 	remove := flag.String("remove-account", "", "sign out one Gmail account by address")
 	list := flag.Bool("accounts", false, "list signed-in Gmail accounts and exit")
 	noCache := flag.Bool("no-cache", false, "do not read or write the local mail cache")
@@ -36,7 +37,7 @@ func run() error {
 	write := flag.Bool("write", false, "enable mark-read on selection, sending, archive and Trash (default on with -login; -write=false for read-only)")
 	privateAlerts := flag.Bool("private-alerts", false, "use generic new-mail alerts without sender or subject")
 	flag.Parse()
-	if *login != "" || *add != "" {
+	if *login != "" || *add != "" || *addSaved {
 		explicit := false
 		flag.Visit(func(f *flag.Flag) {
 			if f.Name == "write" {
@@ -94,9 +95,9 @@ func run() error {
 		defer func() { cancel(); app.worker.close() }()
 	}
 	app.remote = *remote
-	if *live || *login != "" || *add != "" {
+	if *live || *login != "" || *add != "" || *addSaved {
 		app.model = model{live: true, writable: *write}
-		boxes, err := openMailboxes(ctx, *login, *add, *reauth, *write, *noCache, *noBrowser)
+		boxes, err := openMailboxes(ctx, *login, *add, *addSaved, *reauth, *write, *noCache, *noBrowser)
 		if err != nil {
 			return err
 		}
@@ -123,8 +124,8 @@ func run() error {
 }
 
 // openMailboxes resolves every account EliteMail should open this run.
-func openMailboxes(ctx context.Context, login, add string, reauth, write, noCache, manual bool) ([]*mailbox, error) {
-	if login == "" && add == "" {
+func openMailboxes(ctx context.Context, login, add string, addSaved, reauth, write, noCache, manual bool) ([]*mailbox, error) {
+	if login == "" && add == "" && !addSaved {
 		token := os.Getenv("ELITEMAIL_ACCESS_TOKEN")
 		if token == "" {
 			return nil, fmt.Errorf("use -login PATH or set ELITEMAIL_ACCESS_TOKEN")
@@ -140,8 +141,9 @@ func openMailboxes(ctx context.Context, login, add string, reauth, write, noCach
 	if err != nil {
 		return nil, err
 	}
-	// -add-account always asks Google for another account.
-	if add != "" {
+	// -add-account and -add always ask Google for another account; -add
+	// reuses the client EliteMail already remembers.
+	if add != "" || addSaved {
 		if _, err := addAccount(ctx, add, write, manual); err != nil {
 			return nil, err
 		}

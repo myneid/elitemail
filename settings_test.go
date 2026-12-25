@@ -308,7 +308,7 @@ func TestSettingsAddValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.manualAuth = true
-	if cmd := s.startAuth(good, true); cmd != nil || !strings.Contains(s.panel.status, "-add-account") {
+	if cmd := s.startAuth(good, true); cmd != nil || !strings.Contains(s.panel.status, "-no-browser") {
 		t.Fatal("started a sign-in it cannot finish", s.panel.status)
 	}
 	s.manualAuth = false

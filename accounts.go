@@ -310,14 +310,12 @@ func openAccount(ctx context.Context, r accountRecord) (*mailbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := desktop(r.Client)
+	client, err := resolveClient(r)
 	if err != nil {
 		return nil, err
 	}
+	cfg := client.config(r.writable())
 	cfg.Scopes = []string{r.Scope}
-	if cfg.ClientID != r.ClientID {
-		return nil, errors.New("OAuth client changed; sign in again")
-	}
 	file := filepath.Join(dir, r.File)
 	t, err := resume(ctx, cfg, file)
 	if err != nil {
