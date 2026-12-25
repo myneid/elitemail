@@ -19,9 +19,10 @@ func TestMailActions(t *testing.T) {
 		{'a', "modify", `{"removeLabelIds":["INBOX"]}`, 200},
 		{'d', "trash", "", 200}, {'d', "trash", "", 403},
 	} {
-		s := &screen{ctx: context.Background(), reader: newGmail("fake"), model: model{live: true, writable: true, mail: []message{{ID: "abc", Inbox: true}, {ID: "def", Inbox: true}}}}
+		s := &screen{ctx: context.Background(), model: model{live: true, writable: true, mail: []message{{ID: "abc", Inbox: true}, {ID: "def", Inbox: true}}}}
+		box := s.use("fake", "me@example.org")
 		n := 0
-		s.reader.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+		box.g.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
 			n++
 			b, _ := io.ReadAll(r.Body)
 			if r.Method != "POST" || r.URL.Path != "/gmail/v1/users/me/messages/abc/"+tc.endpoint || string(b) != tc.body {
@@ -59,6 +60,7 @@ func TestMailActions(t *testing.T) {
 }
 func TestActionGuards(t *testing.T) {
 	s := &screen{model: model{live: true, mail: []message{{ID: "abc", Inbox: true}}}}
+	s.use("fake", "me@example.org")
 	for _, k := range "ad" {
 		if _, cmd := s.Update(actionKey(k)); cmd != nil || s.confirmID != "" {
 			t.Fatal("read-only")
@@ -83,7 +85,7 @@ func TestActionGuards(t *testing.T) {
 
 func TestThreadButtons(t *testing.T) {
 	for _, op := range []string{"modify", "trash"} {
-		s := &screen{model: demo(), w: 120, h: 32, ctx: context.Background(), reader: newGmail("mock")}
+		s := &screen{model: demo(), w: 120, h: 32, ctx: context.Background()}
 		s.live = true
 		s.writable = true
 		s.mail = s.mail[:5]
@@ -91,7 +93,9 @@ func TestThreadButtons(t *testing.T) {
 		s.mail[4].Sent = true
 		s.replyID = "review1"
 		combined := len(system) - 1
-		s.pages = map[int]folderPage{3: {mail: append([]message{}, s.mail...)}, combined: {mail: append([]message{}, s.mail...)}}
+		// The review thread belongs to the second demo account.
+		work := s.boxFor(demoWork)
+		work.pages = map[int]folderPage{3: {mail: append([]message{}, s.mail...)}, combined: {mail: append([]message{}, s.mail...)}}
 		click := func(x, y int) tea.Cmd {
 			_, cmd := s.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
 			return cmd
@@ -101,13 +105,13 @@ func TestThreadButtons(t *testing.T) {
 			t.Fatal("selection", s.pos, s.replyID)
 		}
 		calls := 0
-		s.reader.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+		s.mock(fake(func(r *http.Request) (*http.Response, error) {
 			calls++
 			if r.Method != "POST" || r.URL.Path != "/gmail/v1/users/me/threads/review/"+op {
 				t.Fatal(r.URL)
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"review"}`))}, nil
-		})
+		}))
 		var cmd tea.Cmd
 		if op == "trash" {
 			if click(30, 0) != nil || !s.confirmThread || !strings.Contains(s.feedback, "whole thread") {
@@ -127,20 +131,20 @@ func TestThreadButtons(t *testing.T) {
 			t.Fatal("premature change", s.feedback)
 		}
 		s.Update(cmd())
-		if calls != 1 || len(s.mail) != 2 || len(s.pages[combined].mail) != 2 {
+		if calls != 1 || len(s.mail) != 2 || len(work.pages[combined].mail) != 2 {
 			t.Fatal("inbox stale")
 		}
-		for _, rows := range [][]message{s.mail, s.pages[combined].mail} {
+		for _, rows := range [][]message{s.mail, work.pages[combined].mail} {
 			if rows[0].From != "Maya Chen" || rows[1].From != "Lou Martin" {
 				t.Fatal("wrong conversations retained")
 			}
 		}
-		for _, v := range s.pages[3].mail {
+		for _, v := range work.pages[3].mail {
 			if v.ThreadID == "review" && (v.Inbox || op == "trash") {
 				t.Fatal("all mail stale")
 			}
 		}
-		if op == "modify" && len(s.pages[3].mail) != 5 {
+		if op == "modify" && len(work.pages[3].mail) != 5 {
 			t.Fatal("lost archive")
 		}
 	}

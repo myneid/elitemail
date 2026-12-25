@@ -78,13 +78,13 @@ func TestReadOnly(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	updates := make(chan batch, 4)
-	g.load(context.Background(), updates)
+	g.load(context.Background(), "me@example.org", updates)
 	if n != 8 {
 		t.Fatal(n)
 	}
 	for i := range 4 {
 		b := <-updates
-		if b.err != nil || len(b.mail) != 1 || b.mail[0].Tab != i || b.mail[0].Body != "Hello" || !b.mail[0].Unread {
+		if b.err != nil || len(b.mail) != 1 || b.mail[0].Tab != i || b.mail[0].Body != "Hello" || !b.mail[0].Unread || b.mail[0].Account != "me@example.org" {
 			t.Fatal(b)
 		}
 	}

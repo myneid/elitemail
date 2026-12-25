@@ -23,8 +23,11 @@ func run() error {
 	live := flag.Bool("live", false, "read Gmail with ELITEMAIL_ACCESS_TOKEN")
 	config := flag.String("config", "", "optional TOML settings file")
 	noBrowser := flag.Bool("no-browser", os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "", "print Google sign-in link and paste redirect URL (automatic over SSH)")
-	reauth := flag.Bool("reauth", false, "choose a new Google account with -login")
+	reauth := flag.Bool("reauth", false, "sign in again with -login instead of resuming")
 	login := flag.String("login", "", "sign in with a Google Desktop OAuth JSON file")
+	add := flag.String("add-account", "", "add another Gmail account using a Desktop OAuth JSON file")
+	remove := flag.String("remove-account", "", "sign out one Gmail account by address")
+	list := flag.Bool("accounts", false, "list signed-in Gmail accounts and exit")
 	noCache := flag.Bool("no-cache", false, "do not read or write the local mail cache")
 	worker := flag.String("preview-worker", "", "absolute path to persistent offline HTML helper")
 	renderer := flag.String("renderer", "", "absolute path to trusted local HTML helper")
@@ -33,7 +36,7 @@ func run() error {
 	write := flag.Bool("write", false, "enable mark-read on selection, sending, archive and Trash (default on with -login; -write=false for read-only)")
 	privateAlerts := flag.Bool("private-alerts", false, "use generic new-mail alerts without sender or subject")
 	flag.Parse()
-	if *login != "" {
+	if *login != "" || *add != "" {
 		explicit := false
 		flag.Visit(func(f *flag.Flag) {
 			if f.Name == "write" {
@@ -43,6 +46,25 @@ func run() error {
 		if !explicit {
 			*write = true
 		}
+	}
+	if *list {
+		records, err := loadRegistry()
+		if err != nil {
+			return err
+		}
+		fmt.Print(describeAccounts(records))
+		return nil
+	}
+	if *remove != "" {
+		gone, err := forgetAccount(*remove)
+		if err != nil {
+			return err
+		}
+		if !gone {
+			return fmt.Errorf("%s is not signed in", *remove)
+		}
+		fmt.Fprintf(os.Stderr, "Signed out %s. Its cached mail stays until you delete it.\n", *remove)
+		return nil
 	}
 	var opts struct {
 		Hide bool `toml:"hide_sidebar"`
@@ -70,38 +92,22 @@ func run() error {
 		defer func() { cancel(); app.worker.close() }()
 	}
 	app.remote = *remote
-	if *live || *login != "" {
+	if *live || *login != "" || *add != "" {
 		app.model = model{live: true, writable: *write}
-		if *login != "" {
-			g, err := signIn(ctx, *login, *write, *reauth, *noBrowser)
-			if err != nil {
-				return err
-			}
-			app.reader = g
-		} else {
-			token := os.Getenv("ELITEMAIL_ACCESS_TOKEN")
-			if token == "" {
-				return fmt.Errorf("use -login PATH or set ELITEMAIL_ACCESS_TOKEN")
-			}
-			app.reader = newGmail(token)
+		boxes, err := openMailboxes(ctx, *login, *add, *reauth, *write, *noCache, *noBrowser)
+		if err != nil {
+			return err
 		}
-		account, e := app.reader.account(ctx)
-		app.account = account
-		if e == nil {
-			var sigErr error
-			app.signature, sigErr = app.reader.signature(ctx, account)
-			app.sigFailed = sigErr != nil
-		}
-		if !*noCache {
-			root, re := os.UserCacheDir()
-			if e == nil && re == nil {
-				app.store, e = openStore(root, account)
+		app.boxes = boxes
+		for _, b := range boxes {
+			if b.store == nil {
+				app.cacheError = app.cacheError || !*noCache
+				continue
 			}
-			if app.store != nil {
-				defer app.store.db.Close()
-				e = app.store.restore(&app.model)
+			defer b.store.db.Close()
+			if b.store.restore(&app.model, b.email) != nil {
+				app.cacheError = true
 			}
-			app.cacheError = e != nil || re != nil
 		}
 	}
 	app.hidden = opts.Hide
@@ -112,4 +118,87 @@ func run() error {
 	}
 	_, err := tea.NewProgram(app, options...).Run()
 	return err
+}
+
+// openMailboxes resolves every account EliteMail should open this run.
+func openMailboxes(ctx context.Context, login, add string, reauth, write, noCache, manual bool) ([]*mailbox, error) {
+	if login == "" && add == "" {
+		token := os.Getenv("ELITEMAIL_ACCESS_TOKEN")
+		if token == "" {
+			return nil, fmt.Errorf("use -login PATH or set ELITEMAIL_ACCESS_TOKEN")
+		}
+		b := &mailbox{g: newGmail(token), write: write}
+		if err := prepareAccount(ctx, b, noCache); err != nil && b.email == "" {
+			return nil, err
+		}
+		labelAccounts([]*mailbox{b})
+		return []*mailbox{b}, nil
+	}
+	records, err := loadRegistry()
+	if err != nil {
+		return nil, err
+	}
+	// -add-account always asks Google for another account.
+	if add != "" {
+		if _, err := addAccount(ctx, add, write, manual); err != nil {
+			return nil, err
+		}
+		if records, err = loadRegistry(); err != nil {
+			return nil, err
+		}
+	}
+	if login != "" {
+		known := false
+		for _, r := range records {
+			if r.Client == absPath(login) && r.Scope == scopeFor(write) {
+				known = true
+			}
+		}
+		if reauth || !known {
+			// Adopt an existing single-account session before asking Google.
+			if !reauth && len(records) == 0 {
+				if b, e := adoptLegacy(ctx, login, write); e == nil && b != nil {
+					records, err = loadRegistry()
+					if err != nil {
+						return nil, err
+					}
+				}
+			}
+			if len(records) == 0 || reauth {
+				if _, err := addAccount(ctx, login, write, manual); err != nil {
+					return nil, err
+				}
+				if records, err = loadRegistry(); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	if len(records) == 0 {
+		return nil, fmt.Errorf("no Gmail accounts are signed in; use -add-account PATH")
+	}
+	boxes, failures := openAccounts(ctx, records)
+	for _, f := range failures {
+		fmt.Fprintln(os.Stderr, "Skipping account:", f)
+	}
+	if len(boxes) == 0 {
+		return nil, fmt.Errorf("every saved Gmail login failed; sign in again with -add-account PATH")
+	}
+	for _, b := range boxes {
+		b.write = write && accountScope(records, b.email) != readScope
+		if err := prepareAccount(ctx, b, noCache); err != nil {
+			fmt.Fprintln(os.Stderr, "Account setup incomplete:", b.email, err)
+		}
+	}
+	labelAccounts(boxes)
+	return boxes, nil
+}
+
+func accountScope(records []accountRecord, email string) string {
+	for _, r := range records {
+		if strings.EqualFold(r.Email, email) {
+			return r.Scope
+		}
+	}
+	return readScope
 }

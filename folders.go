@@ -3,6 +3,7 @@ package main
 import (
 	tea "charm.land/bubbletea/v2"
 	"context"
+	"fmt"
 	"net/url"
 	"sort"
 	"strings"
@@ -18,15 +19,16 @@ var system = []folderSpec{
 }
 
 type labelsResult struct {
-	items []folderSpec
-	err   error
+	account string
+	items   []folderSpec
+	err     error
 }
 
-func (g gmail) labels(ctx context.Context) labelsResult {
+func (g gmail) labels(ctx context.Context, account string) labelsResult {
 	var data struct {
 		Labels []struct{ ID, Name, Type string }
 	}
-	out := labelsResult{}
+	out := labelsResult{account: account}
 	out.err = g.request(ctx, "labels", &data)
 	for _, l := range data.Labels {
 		if l.Type == "user" && l.ID != "" {
@@ -44,12 +46,13 @@ type folderPage struct {
 	busy bool
 }
 type folderResult struct {
-	index int
-	more  bool
-	page  folderPage
+	account string
+	index   int
+	more    bool
+	page    folderPage
 }
 
-func (g gmail) getFolder(ctx context.Context, f folderSpec, token string) folderPage {
+func (g gmail) getFolder(ctx context.Context, f folderSpec, token, account string) folderPage {
 	args := url.Values{"maxResults": {threadPageSize}}
 	if f.q != "" {
 		args.Set("q", f.q)
@@ -63,14 +66,11 @@ func (g gmail) getFolder(ctx context.Context, f folderSpec, token string) folder
 	if token != "" {
 		args.Set("pageToken", token)
 	}
-	return g.threadPage(ctx, args, -1)
+	return g.threadPage(ctx, args, -1, account)
 }
 
 type folderState struct {
-	custom         []folderSpec
-	pages          map[int]folderPage
 	folderTop      int
-	labelError     bool
 	expanded       bool
 	tagsOpen, wide bool
 }
@@ -80,27 +80,83 @@ func (m model) folderCount() int {
 		return 4
 	}
 	if m.tagsOpen {
-		return len(system) + len(m.custom)
+		return len(system) + len(m.customLabels())
 	}
 	return len(system)
 }
 
-// The disclosure row is a control, never a Gmail folder or a cache key.
-func (m model) sidebarRows() int {
-	if m.live {
-		return m.folderCount() + 1
-	}
-	return m.folderCount()
+const (
+	entryHeader = iota
+	entryAccount
+	entryFolder
+	entryTags
+)
+
+type sidebarEntry struct {
+	label string
+	kind  int
+	index int
 }
-func (m model) sidebarIndex(row int) int {
-	if m.live && row == len(system) {
-		return -1
+
+// sidebar is the single source of truth for the left column: both drawing
+// and clicking read the same list, so the two can never drift apart.
+func (m model) sidebar() []sidebarEntry {
+	var out []sidebarEntry
+	if len(m.boxes) > 1 {
+		out = append(out, sidebarEntry{label: "ACCOUNTS", kind: entryHeader})
+		out = append(out, sidebarEntry{label: "All accounts", kind: entryAccount, index: allAccounts})
+		for i, b := range m.boxes {
+			out = append(out, sidebarEntry{label: b.label, kind: entryAccount, index: i + 1})
+		}
 	}
-	if m.live && row > len(system) {
-		return row - 1
+	head := "FOLDERS"
+	if m.labelFailed() {
+		head += " !"
 	}
-	return row
+	out = append(out, sidebarEntry{label: head, kind: entryHeader})
+	limit := m.folderCount()
+	for i := 0; i < limit && i < len(system); i++ {
+		out = append(out, sidebarEntry{label: m.spec(i).name, kind: entryFolder, index: i})
+	}
+	if !m.live {
+		return out
+	}
+	custom := m.customLabels()
+	marker := "▸"
+	if m.tagsOpen {
+		marker = "▾"
+	}
+	out = append(out, sidebarEntry{label: fmt.Sprintf("%s All Tags %d", marker, len(custom)), kind: entryTags})
+	if m.tagsOpen {
+		for i := range custom {
+			out = append(out, sidebarEntry{label: "  " + custom[i].name, kind: entryFolder, index: len(system) + i})
+		}
+	}
+	return out
 }
+
+// style decides how one sidebar row is painted for the current selection.
+func (m model) entryStyle(e sidebarEntry) string {
+	switch e.kind {
+	case entryHeader:
+		return accent
+	case entryAccount:
+		if e.index == m.box {
+			return "1;97;44"
+		}
+		return "37"
+	case entryTags:
+		if !m.tagsOpen && m.folder >= len(system) {
+			return "1;97;44"
+		}
+		return accent
+	}
+	if e.index == m.folder {
+		return "1;97;44"
+	}
+	return "37"
+}
+
 func (m *model) toggleTags(h int) {
 	if !m.live {
 		return
@@ -112,12 +168,25 @@ func (m *model) toggleTags(h int) {
 	}
 	m.hidden = false
 	m.expanded = true
-	row := len(system) + 1
-	if m.folder >= len(system) {
-		row = m.folder + 1
-	}
-	m.folderTop = max(0, min(m.sidebarRows()-max(1, h-4), row-max(1, h-4)+1))
+	m.scrollToFolder(h)
 }
+
+// scrollToFolder keeps the selected folder visible after the list changes.
+func (m *model) scrollToFolder(h int) {
+	rows := m.sidebar()
+	target := 0
+	for i, e := range rows {
+		if e.kind == entryFolder && e.index == m.folder {
+			target = i
+		}
+	}
+	view := max(1, h-4)
+	m.folderTop = max(0, min(max(0, len(rows)-view), max(m.folderTop, target-view+1)))
+	if target < m.folderTop {
+		m.folderTop = target
+	}
+}
+
 func (m model) spec(i int) folderSpec {
 	if !m.live && i == 3 {
 		return folderSpec{name: "All loaded"}
@@ -125,29 +194,44 @@ func (m model) spec(i int) folderSpec {
 	if i < len(system) {
 		return system[i]
 	}
-	return m.custom[i-len(system)]
+	custom := m.customLabels()
+	if j := i - len(system); j >= 0 && j < len(custom) {
+		return custom[j]
+	}
+	return folderSpec{name: "Unknown"}
 }
+
+// fetchFolder asks every selected account for the same folder. Each reply
+// lands separately so a slow account never blocks the others.
 func (s *screen) fetchFolder(refresh, more bool) tea.Cmd {
 	i := s.folder
 	if !s.live || i == 0 {
 		return nil
 	}
-	if s.pages == nil {
-		s.pages = make(map[int]folderPage)
+	var cmds []tea.Cmd
+	for _, b := range s.active() {
+		f, ok := b.resolve(i, s.spec(i))
+		if !ok {
+			continue
+		}
+		p := b.page(i)
+		_, exists := b.pages[i]
+		if p.busy || exists && !refresh && !more || more && p.next == "" {
+			continue
+		}
+		token := ""
+		if more {
+			token = p.next
+		}
+		p.busy = true
+		p.err = nil
+		b.setPage(i, p)
+		box, folder, want := b, f, more
+		cmds = append(cmds, func() tea.Msg {
+			return folderResult{box.email, i, want, box.g.getFolder(s.ctx, folder, token, box.email)}
+		})
 	}
-	p, exists := s.pages[i]
-	if p.busy || exists && !refresh && !more || more && p.next == "" {
-		return nil
-	}
-	p.busy = true
-	p.err = nil
-	s.pages[i] = p
-	token := ""
-	if more {
-		token = p.next
-	}
-	f := s.spec(i)
-	return func() tea.Msg { return folderResult{i, more, s.reader.getFolder(s.ctx, f, token)} }
+	return tea.Batch(cmds...)
 }
 func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if r, ok := msg.(readResult); ok {
@@ -163,28 +247,34 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
 	case older:
 		if x.generation == s.generation {
-			s.reconcileReads(x.tab, x.page.mail)
+			s.reconcileReads(x.account, x.tab, x.page.mail)
 		}
 		s.appendOlder(x)
 		return s, s.prepare()
 	case labelsResult:
-		s.labelError = x.err != nil
-		if x.err == nil {
-			s.custom = x.items
+		if b := s.boxFor(x.account); b != nil {
+			b.labelError = x.err != nil
+			if x.err == nil {
+				b.custom = x.items
+			}
 		}
 		return s, nil
 	case folderResult:
-		s.reconcileReads(-x.index, x.page.mail)
-		old := s.pages[x.index]
+		b := s.boxFor(x.account)
+		if b == nil {
+			return s, nil
+		}
+		s.reconcileReads(x.account, -x.index, x.page.mail)
+		old := b.page(x.index)
 		if x.page.err != nil {
 			old.busy = false
 			old.err = x.page.err
-			s.pages[x.index] = old
+			b.setPage(x.index, old)
 		} else {
 			if x.more {
 				x.page.mail = append(old.mail, x.page.mail...)
 			}
-			s.pages[x.index] = x.page
+			b.setPage(x.index, x.page)
 		}
 		if s.folder == x.index {
 			return s, s.prepare()
@@ -197,7 +287,8 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if x.Button == tea.MouseWheelUp {
 				d = -1
 			}
-			s.folderTop = max(0, min(s.sidebarRows()-max(1, s.h-4), s.folderTop+d))
+			rows := len(s.sidebar())
+			s.folderTop = max(0, min(max(0, rows-max(1, s.h-4)), s.folderTop+d))
 			return s, nil
 		}
 	case tea.KeyPressMsg:
@@ -222,6 +313,11 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				s.showHeaders = false
 			}
 			switch k {
+			case "m":
+				if len(s.boxes) > 1 {
+					s.cycleAccount()
+					return s, tea.Batch(s.prepare(), s.fetchFolder(false, false))
+				}
 			case "t":
 				if s.live {
 					s.toggleTags(s.h)
@@ -246,7 +342,7 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if s.live {
 					s.folder = len(system) - 1
 					s.reset()
-					s.folderTop = max(0, s.folder-max(1, s.h-4)+1)
+					s.scrollToFolder(s.h)
 					return s, tea.Batch(s.prepare(), s.fetchFolder(true, false))
 				}
 			case "n":
@@ -263,17 +359,29 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return s, s.prepare()
 				}
 			}
+			if n := accountKey(k, x.Text); n >= 0 && n <= len(s.boxes) && len(s.boxes) > 1 {
+				s.selectAccount(n)
+				return s, tea.Batch(s.prepare(), s.fetchFolder(false, false))
+			}
 		}
 	}
-	old := s.folder
+	old, box := s.folder, s.box
 	_, cmd := s.update(msg)
-	if old != s.folder {
-		row := s.folder
-		if row >= len(system) {
-			row++
-		}
-		s.folderTop = max(0, min(row, max(s.folderTop, row-max(1, s.h-4)+1)))
+	if old != s.folder || box != s.box {
+		s.scrollToFolder(s.h)
 		return s, tea.Batch(cmd, s.fetchFolder(false, false))
 	}
 	return s, cmd
+}
+
+// accountKey maps Alt+0..9 to an account slot: 0 is every account merged.
+func accountKey(k, text string) int {
+	rest, ok := strings.CutPrefix(k, "alt+")
+	if !ok || text != "" && text != rest {
+		return -1
+	}
+	if len(rest) != 1 || rest[0] < '0' || rest[0] > '9' {
+		return -1
+	}
+	return int(rest[0] - '0')
 }

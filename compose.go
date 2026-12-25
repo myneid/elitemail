@@ -19,15 +19,16 @@ func appendHeader(a, b string) string {
 }
 
 func composeHint(reading bool) string {
-	if reading {
-		return " r reply all  R refresh  c compose ·"
-	}
 	return " r reply all  R refresh  c compose ·"
 }
 
 type editor struct {
-	alternate                             *[2]string
-	all                                   bool
+	alternate *[2]string
+	all       bool
+	// account is the address this message is sent from; it also selects the
+	// signature and the Gmail client used to deliver it.
+	account                               string
+	fixedFrom                             bool
 	footer                                string
 	images                                [][]byte
 	token                                 string
@@ -40,6 +41,18 @@ type editor struct {
 	review                                *outgoing
 }
 type sentResult struct{ err error }
+
+// composeAccount picks the From address for new mail: the selected account,
+// or the first one while every account is merged.
+func (s *screen) composeAccount() *mailbox {
+	if b := s.one(); b != nil {
+		return b
+	}
+	if len(s.boxes) > 0 {
+		return s.boxes[0]
+	}
+	return nil
+}
 
 func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 	d := s.draft
@@ -57,7 +70,12 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 		}
 		s.feedback = ""
 		if k == "c" {
-			s.draft = &editor{title: "Compose"}
+			box := s.composeAccount()
+			if box == nil {
+				s.feedback = "No account available"
+				return true, nil
+			}
+			s.draft = &editor{title: "Compose", account: box.email}
 			s.signDraft()
 			return true, nil
 		}
@@ -66,15 +84,17 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 			s.feedback = "Select a message first"
 			return true, nil
 		}
-		if s.account == "" {
+		source := s.focused(a[s.pos])
+		// A reply always leaves from the account that received it.
+		box := s.inbox(source.Account)
+		if box == nil || box.email == "" {
 			s.feedback = "Account unavailable · restart to reply"
 			return true, nil
 		}
 		var err error
-		source := s.focused(a[s.pos])
-		s.draft, err = replyDraft(source, s.account, true)
+		s.draft, err = replyDraft(source, box.email, true)
 		if err == nil {
-			single, e := replyDraft(source, s.account, false)
+			single, e := replyDraft(source, box.email, false)
 			if e == nil && single.fields[0] != "" {
 				s.draft.all = true
 				s.draft.alternate = &[2]string{single.fields[0], single.fields[1]}
@@ -144,16 +164,40 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 			d.scroll++
 		}
 		if k == "y" && s.live && s.writable {
+			box := s.inbox(d.account)
+			if box == nil || !box.write {
+				d.review = nil
+				d.status = "Read only · this account cannot send"
+				return true, nil
+			}
 			out := *d.review
 			d.review = nil
 			d.sending = true
-			return true, func() tea.Msg { return sentResult{s.reader.send(s.ctx, out)} }
+			g, ctx := box.g, s.ctx
+			return true, func() tea.Msg { return sentResult{g.send(ctx, out)} }
 		}
 		return true, nil
 	}
 	d.status = ""
 	field := &d.fields[d.field]
 	switch k {
+	case "ctrl+f":
+		// Replies stay on their own account; only new mail can switch From.
+		if d.fixedFrom {
+			d.status = "Replies keep the receiving account"
+			break
+		}
+		if len(s.boxes) < 2 {
+			break
+		}
+		next := 0
+		for i, b := range s.boxes {
+			if sameAccount(b.email, d.account) {
+				next = (i + 1) % len(s.boxes)
+			}
+		}
+		d.account = s.boxes[next].email
+		s.signDraft()
 	case "ctrl+r":
 		if d.alternate != nil {
 			d.fields[0], d.alternate[0] = d.alternate[0], d.fields[0]
@@ -186,7 +230,7 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 			d.status = "Read only · restart with -write to send"
 			break
 		}
-		out, err := d.encode(s.account)
+		out, err := d.encode(d.account)
 		if err != nil {
 			d.status = err.Error()
 			break
@@ -279,9 +323,13 @@ func (d *editor) insert(text string) {
 	d.dirty = true
 }
 
-func (d *editor) view(w, h int, account string, write bool) string {
+func (d *editor) view(w, h int, write bool) string {
 	if w < 32 || h < 6 {
 		return cell("Resize to 32×6", w, active)
+	}
+	account := "From " + d.account
+	if !d.fixedFrom {
+		account = "Ctrl+F from " + d.account
 	}
 	title := " " + d.title + " · " + account
 	hint := " Ctrl+O image  Tab fields  Ctrl+S review  Esc cancel"
@@ -302,7 +350,7 @@ func (d *editor) view(w, h int, account string, write bool) string {
 	case d.discard:
 		hint = " Discard draft? y yes · Esc back"
 	case d.review != nil:
-		title = " Review · " + account
+		title = " Review · From " + d.account
 		hint = " Send? y yes · Esc edit · ↑↓ scroll"
 	case d.sending:
 		hint = " Sending…"

@@ -20,7 +20,7 @@ func sampleReply() message {
 	l.Payload.Headers = []struct{ Name, Value string }{
 		{"From", "Alice <alice@example.org>"}, {"Reply-To", "team@example.org"}, {"To", "Me <me@example.org>, bob@example.org"}, {"Cc", "BOB@example.org, ann@example.org"}, {"Bcc", "hidden@example.org"}, {"Message-ID", "<parent@example.org>"}, {"References", "<root@example.org>"}, {"Subject", "Re: Hello"},
 	}
-	return l.parse(0)
+	return l.parse(0, "me@example.org")
 }
 
 func TestReplyAllAndSend(t *testing.T) {
@@ -29,9 +29,10 @@ func TestReplyAllAndSend(t *testing.T) {
 	newer.ID = "second"
 	newer.ReplyTo = "wrong@example.org"
 	newer.Timestamp = 2
-	s := &screen{ctx: context.Background(), reader: newGmail("mock"), w: 80, h: 16, account: "ME@example.org", model: model{live: true, writable: true, reading: true, replyID: m.ID, mail: []message{m, newer}}}
+	s := &screen{ctx: context.Background(), w: 80, h: 16, model: model{live: true, writable: true, reading: true, replyID: m.ID, mail: []message{m, newer}}}
+	box := s.use("mock", "ME@example.org")
 	calls := 0
-	s.reader.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+	box.g.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.Method != "POST" || r.URL.Path != "/gmail/v1/users/me/messages/send" || r.Header.Get("Authorization") != "Bearer mock" {
 			t.Fatal("send request")
@@ -99,7 +100,8 @@ func TestReplyAllAndSend(t *testing.T) {
 }
 
 func TestComposeGuards(t *testing.T) {
-	s := &screen{model: model{live: true}, account: "me@example.org"}
+	s := &screen{model: model{live: true}}
+	s.use("mock", "me@example.org")
 	s.Update(actionKey('c'))
 	s.Update(tea.PasteMsg{Content: "test@example.org\r\nBcc: bad@example.org"})
 	if s.draft.fields[0] != "" {
@@ -114,7 +116,7 @@ func TestComposeGuards(t *testing.T) {
 	if s.draft.review != nil {
 		t.Fatal("read only")
 	}
-	out, err := s.draft.encode(s.account)
+	out, err := s.draft.encode(s.draft.account)
 	if err != nil || out.Thread != "" {
 		t.Fatal("compose")
 	}
@@ -133,7 +135,8 @@ func TestComposeGuards(t *testing.T) {
 func TestEditorKeepsKittyPicture(t *testing.T) {
 	m := sampleReply()
 	m.HTML = "<p>hello</p>"
-	s := &screen{w: 120, h: 32, account: "me@example.org", model: model{mail: []message{m}, reading: true}}
+	s := &screen{w: 120, h: 32, model: model{mail: []message{m}, reading: true}}
+	s.use("mock", "me@example.org")
 	s.helper = "unused"
 	left, mid := s.columns(s.w)
 	s.wanted = renderKey{html: m.HTML, w: s.w - left - mid, h: s.h - s.bodyY(s.h) - 1}
@@ -155,7 +158,8 @@ func TestEditorKeepsKittyPicture(t *testing.T) {
 }
 
 func TestReplyKeys(t *testing.T) {
-	s := &screen{account: "me@example.org", model: model{live: true, mail: []message{sampleReply()}}}
+	s := &screen{model: model{live: true, mail: []message{sampleReply()}}}
+	box := s.use("mock", "me@example.org")
 	s.Update(actionKey('r'))
 	d := s.draft
 	if d == nil || !d.all || d.fields[1] == "" {
@@ -178,7 +182,7 @@ func TestReplyKeys(t *testing.T) {
 	s.draft = nil
 	s.folder = 1
 	_, cmd := s.Update(tea.KeyPressMsg{Code: 'r', Text: "R", Mod: tea.ModShift})
-	if cmd == nil || !s.pages[1].busy || s.draft != nil {
+	if cmd == nil || !box.pages[1].busy || s.draft != nil {
 		t.Fatal("manual refresh")
 	}
 	s.folder = 2
@@ -187,7 +191,7 @@ func TestReplyKeys(t *testing.T) {
 		t.Fatal("reading")
 	}
 	s.reading = false
-	if s.autoRefresh() == nil || !s.pages[2].busy {
+	if s.autoRefresh() == nil || !box.pages[2].busy {
 		t.Fatal("auto refresh")
 	}
 }

@@ -18,10 +18,11 @@ type actionState struct {
 	busyAction, deferredRefresh bool
 }
 type actionResult struct {
-	thread bool
-	id     string
-	trash  bool
-	err    error
+	account string
+	thread  bool
+	id      string
+	trash   bool
+	err     error
 }
 
 var validID = regexp.MustCompile("^[a-zA-Z0-9_-]+$")
@@ -80,6 +81,9 @@ func (m model) actionTarget(row message) (message, bool) {
 	return v, true
 }
 func (r actionResult) matches(m message) bool {
+	if !sameAccount(m.Account, r.account) {
+		return false
+	}
 	if r.thread {
 		return m.ThreadID == r.id
 	}
@@ -156,21 +160,17 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 			s.feedback = "Read only · restart with -write"
 			return true, nil
 		}
-		for _, busy := range s.pending {
-			if busy {
-				s.feedback = "Loading mail · try again"
-				return true, nil
-			}
+		if s.anyPending() {
+			s.feedback = "Loading mail · try again"
+			return true, nil
 		}
 		if s.updates != nil {
 			s.feedback = "Syncing · try again when finished"
 			return true, nil
 		}
-		for _, p := range s.pages {
-			if p.busy {
-				s.feedback = "Loading mail · try again"
-				return true, nil
-			}
+		if s.anyBusy() {
+			s.feedback = "Loading mail · try again"
+			return true, nil
 		}
 	}
 	a := s.visible()
@@ -196,9 +196,21 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 		s.feedback = "Already outside Inbox"
 		return true, nil
 	}
+	box := s.inbox(m.Account)
+	if box == nil {
+		s.feedback = "Account unavailable · R refresh"
+		return true, nil
+	}
+	if !box.write {
+		s.feedback = "Read-only account · " + box.email
+		return true, nil
+	}
 	s.busyAction = true
 	s.feedback = "Waiting for Gmail…"
-	return true, func() tea.Msg { return actionResult{whole, m.ID, trash, s.reader.change(s.ctx, m.ID, whole, trash)} }
+	g, ctx, account := box.g, s.ctx, box.email
+	return true, func() tea.Msg {
+		return actionResult{account, whole, m.ID, trash, g.change(ctx, m.ID, whole, trash)}
+	}
 }
 func (s *screen) resumeRefresh() tea.Cmd {
 	if !s.deferredRefresh {
@@ -226,18 +238,18 @@ func (s *screen) applyAction(r actionResult) {
 			changed[v.Tab] = true
 			v.Inbox = false
 			if v.ThreadID != "" {
-				affected[v.ThreadID] = true
+				affected[v.key()] = true
 			}
 		}
 	}
 	for _, v := range s.mail {
 		if v.Inbox {
-			delete(affected, v.ThreadID)
+			delete(affected, v.key())
 		}
 	}
 	keep := s.mail[:0]
 	for _, v := range s.mail {
-		if affected[v.ThreadID] || r.matches(v) && (r.trash || v.ThreadID == "") {
+		if affected[v.key()] || r.matches(v) && (r.trash || v.ThreadID == "") {
 			changed[v.Tab] = true
 			continue
 		}
@@ -247,24 +259,29 @@ func (s *screen) applyAction(r actionResult) {
 	if r.trash {
 		s.replyID = ""
 	}
-	s.saveTabs(changed)
-	for idx, p := range s.pages {
-		if r.trash && s.spec(idx).q == "in:trash" {
-			delete(s.pages, idx)
+	s.saveTabs(r.account, changed)
+	for _, b := range s.boxes {
+		if !sameAccount(b.email, r.account) {
 			continue
 		}
-		rows := p.mail[:0]
-		for _, m := range p.mail {
-			if r.matches(m) {
-				if r.trash || r.thread && s.spec(idx).q == "in:inbox" {
-					continue
-				}
-				m.Inbox = false
+		for idx, p := range b.pages {
+			if r.trash && s.spec(idx).q == "in:trash" {
+				delete(b.pages, idx)
+				continue
 			}
-			rows = append(rows, m)
+			rows := p.mail[:0]
+			for _, m := range p.mail {
+				if r.matches(m) {
+					if r.trash || r.thread && s.spec(idx).q == "in:inbox" {
+						continue
+					}
+					m.Inbox = false
+				}
+				rows = append(rows, m)
+			}
+			p.mail = rows
+			b.pages[idx] = p
 		}
-		p.mail = rows
-		s.pages[idx] = p
 	}
 	s.scroll = 0
 	s.pos = max(0, min(s.pos, len(s.visible())-1))
@@ -281,18 +298,24 @@ func (s *screen) actionFooter(v *tea.View) {
 	v.Content = strings.Join(lines, "\n")
 }
 
-func (s *screen) saveTabs(changed [4]bool) {
+// saveTabs rewrites the cached tabs of one account only.
+func (s *screen) saveTabs(account string, changed [4]bool) {
+	box := s.inbox(account)
+	if box == nil || box.store == nil {
+		return
+	}
 	for tab, dirty := range changed {
-		if dirty && s.store != nil {
-			b := batch{tab: tab}
-			for _, m := range s.mail {
-				if m.Tab == tab {
-					b.mail = append(b.mail, m)
-				}
+		if !dirty {
+			continue
+		}
+		b := batch{account: box.email, tab: tab}
+		for _, m := range s.mail {
+			if m.Tab == tab && sameAccount(m.Account, box.email) {
+				b.mail = append(b.mail, m)
 			}
-			if s.store.save(b) != nil {
-				s.cacheError = true
-			}
+		}
+		if box.store.save(b) != nil {
+			s.cacheError = true
 		}
 	}
 }

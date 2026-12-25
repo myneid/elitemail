@@ -70,21 +70,23 @@ func TestFolderSync(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	s := &screen{ctx: context.Background(), reader: g, w: 120, h: 30}
+	s := &screen{ctx: context.Background(), w: 120, h: 30}
 	s.live = true
-	s.Update(g.labels(s.ctx))
-	if len(s.custom) != 1 {
+	box := s.use("test", "me@example.org")
+	box.g = g
+	s.Update(g.labels(s.ctx, box.email))
+	if len(box.custom) != 1 {
 		t.Fatal("labels")
 	}
 	for _, i := range []int{3, len(system)} {
 		s.folder = i
 		cmd := s.fetchFolder(false, false)
 		s.Update(cmd())
-		if len(s.visible()) != 1 || s.pages[i].next != "more" {
+		if len(s.visible()) != 1 || box.pages[i].next != "more" {
 			t.Fatal("folder page")
 		}
 		s.Update(s.fetchFolder(false, true)())
-		if s.pages[i].next != "" || len(s.visible()) != 1 {
+		if box.pages[i].next != "" || len(s.visible()) != 1 {
 			t.Fatal("more")
 		}
 	}

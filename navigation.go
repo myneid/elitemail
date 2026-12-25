@@ -1,5 +1,10 @@
 package main
 
+import (
+	"sort"
+	"strings"
+)
+
 func (m model) columns(w int) (left, mid int) {
 	if m.wide && m.reading {
 		return 0, 0
@@ -32,14 +37,17 @@ func (m *model) click(x, y, w, h int) (selected bool) {
 	left, mid := m.columns(w)
 	switch {
 	case x < left:
-		if y >= 3 && y-3+m.folderTop < m.sidebarRows() {
-			idx := m.sidebarIndex(y - 3 + m.folderTop)
-			if idx < 0 {
+		rows := m.sidebar()
+		if i := y - 2 + m.folderTop; i >= 0 && i < len(rows) {
+			switch e := rows[i]; e.kind {
+			case entryAccount:
+				m.selectAccount(e.index)
+			case entryTags:
 				m.toggleTags(h)
-				return
+			case entryFolder:
+				m.folder = e.index
+				m.reset()
 			}
-			m.folder = idx
-			m.reset()
 		}
 	case x < left+mid:
 		if y < 3 {
@@ -59,27 +67,58 @@ func (m *model) click(x, y, w, h int) (selected bool) {
 	}
 	return selected
 }
+
+// sameAccount treats an unset account as the only signed-in account, which
+// keeps single-account callers and offline tests working unchanged.
+func sameAccount(a, b string) bool {
+	if a == "" || b == "" {
+		return true
+	}
+	return strings.EqualFold(a, b)
+}
+
+// inbox returns the account a batch belongs to.
+func (m *model) inbox(account string) *mailbox {
+	if b := m.boxFor(account); b != nil {
+		return b
+	}
+	if len(m.boxes) == 1 {
+		return m.boxes[0]
+	}
+	return nil
+}
+
 func (m *model) apply(b batch) {
-	m.pending[b.tab] = false
-	m.errors[b.tab] = b.err
+	box := m.inbox(b.account)
+	if box != nil {
+		box.pending[b.tab] = false
+		box.errors[b.tab] = b.err
+	}
 	if b.err != nil {
 		return
 	}
-	m.tokens[b.tab] = b.next
-	var rows []message
+	if box != nil {
+		box.tokens[b.tab] = b.next
+	}
+	rows := make([]message, 0, len(m.mail)+len(b.mail))
 	for _, v := range m.mail {
-		if v.Tab < b.tab {
+		if v.Tab != b.tab || !sameAccount(v.Account, b.account) {
 			rows = append(rows, v)
 		}
 	}
-	rows = append(rows, b.mail...)
-	for _, v := range m.mail {
-		if v.Tab > b.tab {
-			rows = append(rows, v)
-		}
-	}
-	m.mail = rows
+	m.mail = append(rows, b.mail...)
+	m.sortMail()
 	if m.folder == 0 && m.tab == b.tab {
 		m.scroll = 0
 	}
+}
+
+// sortMail keeps tabs grouped and merges accounts newest first.
+func (m *model) sortMail() {
+	sort.SliceStable(m.mail, func(i, j int) bool {
+		if m.mail[i].Tab != m.mail[j].Tab {
+			return m.mail[i].Tab < m.mail[j].Tab
+		}
+		return m.mail[i].Timestamp > m.mail[j].Timestamp
+	})
 }

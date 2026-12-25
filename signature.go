@@ -53,13 +53,30 @@ func (g gmail) signature(ctx context.Context, account string) (string, error) {
 	}
 	return "", nil
 }
+
+// signDraft applies the signature of the draft's own account, swapping out
+// any signature left over from a previous From choice.
 func (s *screen) signDraft() {
-	if s.sigFailed {
-		s.draft.status = "Gmail signature unavailable"
+	d := s.draft
+	if d == nil {
 		return
 	}
-	if s.signature != "" {
-		s.draft.footer = "\n\n" + s.signature
-		s.draft.fields[3] = s.draft.footer
+	if d.footer != "" {
+		d.fields[3] = strings.TrimSuffix(d.fields[3], d.footer)
+		d.footer = ""
+	}
+	box := s.inbox(d.account)
+	if box == nil {
+		d.status = "Account unavailable"
+		return
+	}
+	if box.sigFailed {
+		d.status = "Gmail signature unavailable"
+	} else if box.signature != "" {
+		d.footer = "\n\n" + box.signature
+		d.fields[3] += d.footer
+	}
+	if d.field == 3 {
+		d.pos = min(d.pos, max(0, len(d.fields[3])-len(d.footer)))
 	}
 }

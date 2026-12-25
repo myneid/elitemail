@@ -24,7 +24,15 @@ type message struct {
 	HTML                  string
 	ID                    string
 	Inbox, Trashed, Draft bool
+	// Account is the signed-in address this message was fetched with. Every
+	// reply, archive and mark-read is routed back through it.
+	Account string
 }
+
+// key identifies a thread across accounts; Gmail IDs are only unique within
+// one mailbox, so the account has to be part of the identity.
+func (m message) key() string { return strings.ToLower(m.Account) + "\x00" + m.ThreadID }
+
 type part struct {
 	MimeType, Filename string
 	Headers            []struct{ Name, Value string }
@@ -59,8 +67,8 @@ type letter struct {
 	Snippet                string
 }
 
-func (l letter) parse(tab int) message {
-	m := message{ID: l.ID, Tab: tab, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text(), HTML: l.Payload.bodyFor("text/html")}
+func (l letter) parse(tab int, account string) message {
+	m := message{ID: l.ID, Tab: tab, Account: account, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text(), HTML: l.Payload.bodyFor("text/html")}
 	m.Headers = l.Payload.Headers
 	m.ThreadID = l.ThreadID
 	m.Timestamp = parseStamp(l.InternalDate)
@@ -146,16 +154,17 @@ func (g gmail) request(ctx context.Context, path string, dst any) error {
 }
 
 type batch struct {
-	next string
-	tab  int
-	mail []message
-	err  error
+	account string
+	next    string
+	tab     int
+	mail    []message
+	err     error
 }
 
-func (g gmail) load(ctx context.Context, out chan<- batch) {
+func (g gmail) load(ctx context.Context, account string, out chan<- batch) {
 	for i := range tabs {
-		page := g.category(ctx, i, "")
-		b := batch{tab: i, next: page.next, mail: page.mail, err: page.err}
+		page := g.category(ctx, i, "", account)
+		b := batch{account: account, tab: i, next: page.next, mail: page.mail, err: page.err}
 		select {
 		case out <- b:
 		case <-ctx.Done():

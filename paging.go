@@ -7,44 +7,56 @@ import (
 	"strings"
 )
 
-func (g gmail) category(ctx context.Context, i int, token string) folderPage {
+func (g gmail) category(ctx context.Context, i int, token, account string) folderPage {
 	args := url.Values{"maxResults": {threadPageSize}, "q": {"in:inbox category:" + strings.ToLower(tabs[i])}}
 	if token != "" {
 		args.Set("pageToken", token)
 	}
-	return g.threadPage(ctx, args, i)
+	return g.threadPage(ctx, args, i, account)
 }
 
 type older struct {
+	account    string
 	tab        int
 	generation int
 	page       folderPage
 }
 
+// olderMail asks each selected account for its next inbox page.
 func (s *screen) olderMail() tea.Cmd {
 	i := s.tab
-	token := s.tokens[i]
-	if token == "" || s.pending[i] {
-		return nil
-	}
-	s.pending[i] = true
 	generation := s.generation
-	return func() tea.Msg { return older{i, generation, s.reader.category(s.ctx, i, token)} }
+	var cmds []tea.Cmd
+	for _, b := range s.active() {
+		if b.tokens[i] == "" || b.pending[i] {
+			continue
+		}
+		b.pending[i] = true
+		box, token := b, b.tokens[i]
+		cmds = append(cmds, func() tea.Msg {
+			return older{box.email, i, generation, box.g.category(s.ctx, i, token, box.email)}
+		})
+	}
+	return tea.Batch(cmds...)
 }
 func (s *screen) appendOlder(x older) {
 	if x.generation != s.generation {
 		return
 	}
 	i := x.tab
-	s.pending[i] = false
-	s.errors[i] = x.page.err
+	box := s.inbox(x.account)
+	if box == nil {
+		return
+	}
+	box.pending[i] = false
+	box.errors[i] = x.page.err
 	if x.page.err != nil {
 		return
 	}
-	s.tokens[i] = x.page.next
+	box.tokens[i] = x.page.next
 	seen := map[string]bool{}
 	for _, m := range s.mail {
-		if m.Tab == i {
+		if m.Tab == i && sameAccount(m.Account, x.account) {
 			seen[m.ID] = true
 		}
 	}
@@ -54,6 +66,7 @@ func (s *screen) appendOlder(x older) {
 			seen[m.ID] = true
 		}
 	}
+	s.sortMail()
 }
 
 const threadPageSize = "50"
@@ -63,12 +76,12 @@ func (s *screen) prefetchOlder() tea.Cmd {
 		return nil
 	}
 	if s.folder == 0 {
-		if s.errors[s.tab] != nil {
+		if s.tabError(s.tab) != nil {
 			return nil
 		}
 		return s.olderMail()
 	}
-	if s.pages[s.folder].err != nil {
+	if s.folderErr(s.folder) != nil {
 		return nil
 	}
 	return s.fetchFolder(false, true)

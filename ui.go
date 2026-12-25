@@ -9,33 +9,41 @@ import (
 )
 
 type model struct {
-	tokens       [4]string
 	replyID      string
 	imageShowing bool
 	showHeaders  bool
 	writable     bool
 	folderState
+	boxes                         []*mailbox
+	box                           int
 	mail                          []message
 	tab, folder, pos, scroll      int
 	hidden, reading, search, live bool
 	query                         string
 	cacheError, cached            bool
-	pending                       [4]bool
-	errors                        [4]error
 }
 
+// The offline demo ships two accounts so merged and single views can be
+// tried without signing in.
+const demoPrimary = "you@example.com"
+const demoWork = "work@example.com"
+
 func demo() model {
-	return model{mail: []message{
-		{threadMeta{}, "Maya Chen", "Postcards from the coast", "Hey,\n\nHere’s the sunset palette for the new cover. What do you think?\n\n  Clay     #E87964\n  Apricot  #FFCB86\n  Lagoon   #154A61\n\nMaya", 0, true, true, `<div style="padding:20px;background:#13304a;color:white;border-radius:14px"><b>STUDIO / 01</b><h1>Postcards from the coast</h1><div style="height:56px;background:linear-gradient(135deg,#e57766,#ffce83)"></div></div><p>Here’s the <a href="https://example.org/palette">sunset palette</a> for the new cover.</p>`, "", true, false, false},
-		{threadMeta{}, "Lou Martin", "Saturday on the trail", "Meet at the north trailhead at 7? I’ll bring the coffee.", 0, true, false, "", "", true, false, false},
-		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 1}, ID: "review1", From: "Nina Park", Subject: "Review notes · December", Body: "Could we shorten the intro?", Inbox: true},
-		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 2, Sent: true}, ID: "review2", From: "Me", Subject: "Re: Review notes · December", Body: "I cut the first paragraph. Better?"},
-		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 3}, ID: "review3", From: "Nina Park", Subject: "Re: Review notes · December", Body: "The shorter intro works. Let’s use it.", Inbox: true},
-		{threadMeta{}, "Photo Club", "Winter light", "Our next photo walk starts at the pier.", 1, true, false, "", "", true, false, false},
-		{threadMeta{}, "Riders", "Weekend loop", "Sunday at 8. Meet outside the café.", 1, false, true, "", "", true, false, false},
-		{threadMeta{}, "Bookshop", "Your order shipped", "Your books should arrive on Thursday.", 2, true, false, "", "", true, false, false},
-		{threadMeta{}, "Calendar", "Design review", "Tomorrow at 2 pm.", 2, true, false, "", "", true, false, false},
-		{threadMeta{}, "Terminal Club", "Images over SSH", "Which graphics protocol are you using?", 3, false, true, "", "", true, false, false},
+	const mine, work = demoPrimary, demoWork
+	boxes := []*mailbox{{email: mine}, {email: work}}
+	labelAccounts(boxes)
+	return model{boxes: boxes, mail: []message{
+		{From: "Maya Chen", Subject: "Postcards from the coast", Body: "Hey,\n\nHere’s the sunset palette for the new cover. What do you think?\n\n  Clay     #E87964\n  Apricot  #FFCB86\n  Lagoon   #154A61\n\nMaya", Tab: 0, Unread: true, Star: true, Inbox: true, Account: mine,
+			HTML: `<div style="padding:20px;background:#13304a;color:white;border-radius:14px"><b>STUDIO / 01</b><h1>Postcards from the coast</h1><div style="height:56px;background:linear-gradient(135deg,#e57766,#ffce83)"></div></div><p>Here’s the <a href="https://example.org/palette">sunset palette</a> for the new cover.</p>`},
+		{From: "Lou Martin", Subject: "Saturday on the trail", Body: "Meet at the north trailhead at 7? I’ll bring the coffee.", Tab: 0, Unread: true, Inbox: true, Account: mine},
+		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 1}, ID: "review1", From: "Nina Park", Subject: "Review notes · December", Body: "Could we shorten the intro?", Inbox: true, Account: work},
+		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 2, Sent: true}, ID: "review2", From: "Me", Subject: "Re: Review notes · December", Body: "I cut the first paragraph. Better?", Account: work},
+		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 3}, ID: "review3", From: "Nina Park", Subject: "Re: Review notes · December", Body: "The shorter intro works. Let’s use it.", Inbox: true, Account: work},
+		{From: "Photo Club", Subject: "Winter light", Body: "Our next photo walk starts at the pier.", Tab: 1, Unread: true, Inbox: true, Account: mine},
+		{From: "Riders", Subject: "Weekend loop", Body: "Sunday at 8. Meet outside the café.", Tab: 1, Star: true, Inbox: true, Account: work},
+		{From: "Bookshop", Subject: "Your order shipped", Body: "Your books should arrive on Thursday.", Tab: 2, Unread: true, Inbox: true, Account: work},
+		{From: "Calendar", Subject: "Design review", Body: "Tomorrow at 2 pm.", Tab: 2, Unread: true, Inbox: true, Account: mine},
+		{From: "Terminal Club", Subject: "Images over SSH", Body: "Which graphics protocol are you using?", Tab: 3, Star: true, Inbox: true, Account: work},
 	}}
 }
 func (m *model) reset() { m.replyID = ""; m.pos = 0; m.scroll = 0; m.reading = false; m.wide = false }
@@ -146,9 +154,29 @@ func cell(s string, n int, style string) string {
 	return paint(style, a+strings.Repeat(" ", n-w))
 }
 
+// tagged fills exactly n columns with text plus a right-aligned account tag.
+func tagged(s, tag string, n int, style, tagStyle string) string {
+	if tag == "" {
+		return cell(s, n, style)
+	}
+	w := uniseg.StringWidth(clean(tag)) + 1
+	if n < w+12 {
+		return cell(s, n, style)
+	}
+	return cell(s, n-w, style) + cell(" "+tag, w, tagStyle)
+}
+
 const accent = "1;96"
 const active = "1;30;106"
 const muted = "90"
+
+// accountTag labels a row only when the view mixes accounts.
+func (m model) accountTag(v message) string {
+	if !m.merged() || v.Account == "" {
+		return ""
+	}
+	return m.accountName(v.Account)
+}
 
 func (m *model) view(w, h int) string {
 	if w < 32 || h < 9 {
@@ -209,36 +237,29 @@ func (m *model) view(w, h int) string {
 	title := "DEMO   /   Offline sample inbox"
 	if m.live {
 		title = "READ ONLY   /   Loaded counts   ·   R refresh"
-		for _, p := range m.pending {
-			if p {
-				title = "READ ONLY   /   Syncing…"
-				if m.cached {
-					title += "   ·   Cached inbox"
-				}
-				break
+		if m.anyPending() {
+			title = "READ ONLY   /   Syncing…"
+			if m.cached {
+				title += "   ·   Cached inbox"
 			}
 		}
-		for _, err := range m.errors {
-			if err != nil {
-				title = "Refresh failed   ·   Showing available mail   ·   R retry"
-				break
-			}
+		if m.anyError() {
+			title = "Refresh failed   ·   Showing available mail   ·   R retry"
 		}
 		if m.cacheError {
 			title = "Cache unavailable · memory only"
 		}
 	}
-	if m.live && m.folder == 0 && m.tokens[m.tab] != "" && !m.pending[m.tab] {
+	if m.live && m.folder == 0 && m.moreInbox(m.tab) && !m.tabPending(m.tab) {
 		title = "n more · 0 combined inbox · " + title
 	}
 	if m.live && m.folder > 0 {
-		p := m.pages[m.folder]
 		title = m.spec(m.folder).name + "  ·  R refresh"
-		if p.busy {
+		if m.folderBusy(m.folder) {
 			title += "  ·  Loading…"
-		} else if p.err != nil {
+		} else if m.folderErr(m.folder) != nil {
 			title += "  ·  Load failed"
-		} else if p.next != "" {
+		} else if m.folderNext(m.folder) {
 			title += "  ·  n more"
 		}
 	}
@@ -258,18 +279,24 @@ func (m *model) view(w, h int) string {
 		title = archiveButton + " " + trashButton + " " + scope + " / " + strings.TrimPrefix(title, "READ ONLY   /   ")
 	}
 	var out strings.Builder
+	// The title tag is the only account hint when the sidebar is hidden, but
+	// it must never crowd out the action buttons on a narrow terminal.
+	header := m.accountTitle()
+	if len(m.boxes) < 2 || w < 60 {
+		header = ""
+	}
 	if m.writable && buttonStart(w) == 2 {
-		out.WriteString(cell("  "+title, w, "97;44") + "\r\n")
+		out.WriteString(tagged("  "+title, header, w, "97;44", "1;97;44") + "\r\n")
 	} else {
-		out.WriteString(cell("  EliteMail", 14, active) + cell("  "+title, w-14, "97;44") + "\r\n")
+		out.WriteString(cell("  EliteMail", 14, active) + tagged("  "+title, header, w-14, "97;44", "1;97;44") + "\r\n")
 	}
 	counts := m.unreadCounts()
 	for i, t := range tabs {
 		count := counts[i]
 		badge := fmt.Sprint(count)
-		if m.pending[i] {
+		if m.tabPending(i) {
 			badge = "…"
-		} else if m.errors[i] != nil {
+		} else if m.tabError(i) != nil {
 			badge = "!"
 		}
 		style := "36"
@@ -281,43 +308,20 @@ func (m *model) view(w, h int) string {
 		}
 		out.WriteString(cell(fmt.Sprintf(" %d %s %s", i+1, t, badge), w*(i+1)/4-w*i/4, style))
 	}
+	rows := m.sidebar()
 	start := max(0, m.pos-max(1, (h-4)/2)+1)
 	for y := 0; y < h-3; y++ {
 		out.WriteString("\r\n")
 		if left > 0 {
 			s, style := "", "37"
-			if y == 0 {
-				s = " FOLDERS"
-				if m.labelError {
-					s += " !"
-				}
-				style = accent
-			} else if y+m.folderTop <= m.sidebarRows() {
-				idx := m.sidebarIndex(y - 1 + m.folderTop)
-				if idx < 0 {
-					marker := "▸"
-					if m.tagsOpen {
-						marker = "▾"
-					}
-					s = fmt.Sprintf(" %s All Tags %d", marker, len(m.custom))
-					style = accent
-					if !m.tagsOpen && m.folder >= len(system) {
-						style = "1;97;44"
-					}
-				} else {
-					s = " " + m.spec(idx).name
-					if idx >= len(system) {
-						s = "  " + s
-					}
-					if idx == m.folder {
-						style = "1;97;44"
-					}
-				}
+			if i := y + m.folderTop; i >= 0 && i < len(rows) {
+				s = " " + rows[i].label
+				style = m.entryStyle(rows[i])
 			}
 			out.WriteString(cell(s, left-1, style) + cell("│", 1, muted))
 		}
 		if mid > 0 {
-			s, style := "", "37"
+			s, style, tag := "", "37", ""
 			i := start + (y-1)/2
 			if y == 0 {
 				s = fmt.Sprintf(" %s · %d", m.spec(m.folder).name, len(a))
@@ -336,6 +340,7 @@ func (m *model) view(w, h int) string {
 				} else {
 					s = "   " + v.Subject
 					style = muted
+					tag = m.accountTag(v)
 				}
 				if i == m.pos {
 					style = "97;44"
@@ -346,22 +351,26 @@ func (m *model) view(w, h int) string {
 			} else if y == 1 {
 				s = " No messages"
 				if m.live && m.folder > 0 {
-					if m.pages[m.folder].busy {
+					if m.folderBusy(m.folder) {
 						s = " Loading…"
-					} else if m.pages[m.folder].err != nil {
+					} else if m.folderErr(m.folder) != nil {
 						s = " Load failed · R retry"
 					}
-				} else if m.pending[m.tab] {
+				} else if m.tabPending(m.tab) {
 					s = " Loading…"
-				} else if m.errors[m.tab] != nil {
-					s = " " + m.errors[m.tab].Error()
+				} else if err := m.tabError(m.tab); err != nil {
+					s = " " + err.Error()
 				}
 			}
-			out.WriteString(cell(s, mid-1, style) + cell("│", 1, muted))
+			tagStyle := muted
+			if i == m.pos && y%2 == 0 {
+				tagStyle = "97;44"
+			}
+			out.WriteString(tagged(s, tag, mid-1, style, tagStyle) + cell("│", 1, muted))
 		}
 		if right > 0 {
 			prefix := " "
-			s, style := "", "37"
+			s, style, tag := "", "37", ""
 			if len(a) > 0 {
 				thread := a[m.pos]
 				v := m.focused(thread)
@@ -371,6 +380,9 @@ func (m *model) view(w, h int) string {
 				case y == 0:
 					s = v.Subject
 					style = accent
+					if len(m.boxes) > 1 && v.Account != "" {
+						tag = m.accountName(v.Account)
+					}
 				case y == strip+1:
 					s = v.From
 					if v.Date != "" {
@@ -395,7 +407,7 @@ func (m *model) view(w, h int) string {
 					}
 				}
 			}
-			out.WriteString(cell(prefix+s, right, style))
+			out.WriteString(tagged(prefix+s, tag, right, style, accent))
 		}
 	}
 	hint := " j/k mail  Enter read  / search  0 inbox  1–4 tabs  t tags  w wide  b sidebar  f folders  q quit"
@@ -409,6 +421,9 @@ func (m *model) view(w, h int) string {
 		if m.showHeaders {
 			hint = " H message  j/k scroll headers  Esc back"
 		}
+	}
+	if len(m.boxes) > 1 && !m.search && !m.showHeaders {
+		hint = " m accounts " + hint
 	}
 	out.WriteString("\r\n" + cell(hint, w, active))
 	return out.String()

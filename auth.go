@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -53,30 +54,93 @@ func callback(state string, ch chan<- string) http.HandlerFunc {
 		fmt.Fprintln(w, "Return to EliteMail to check sign-in.")
 	}
 }
-func signIn(parent context.Context, path string, write, reauth, manual bool) (gmail, error) {
+
+// addAccount runs a fresh Google consent and registers the result as an
+// additional account. Existing accounts are left untouched.
+func addAccount(parent context.Context, path string, write, manual bool) (*mailbox, error) {
 	cfg, err := desktop(path)
-	if write {
-		cfg.Scopes = []string{"https://www.googleapis.com/auth/gmail.modify"}
-	}
 	if err != nil {
-		return gmail{}, err
+		return nil, err
 	}
-	file, err := sessionPath(cfg, path)
+	cfg.Scopes = []string{scopeFor(write)}
+	abs, err := filepath.Abs(path)
 	if err != nil {
-		return gmail{}, err
+		return nil, err
 	}
-	if !reauth {
-		t, err := resume(parent, cfg, file)
-		if err != nil {
-			return gmail{}, err
-		}
-		if t != nil {
-			return signedClient(parent, cfg, file, t), nil
-		}
+	token, err := consent(parent, cfg, manual)
+	if err != nil {
+		return nil, err
 	}
+	if token.RefreshToken == "" {
+		return nil, errors.New("Google did not return a refresh token; try again")
+	}
+	dir, err := sessionDir()
+	if err != nil {
+		return nil, err
+	}
+	// Ask Gmail which account consented before choosing its token file.
+	probe := newGmail(token.AccessToken)
+	email, err := probe.account(parent)
+	if err != nil {
+		return nil, errors.New("signed in, but Gmail did not return the account address")
+	}
+	name := accountSessionFile(cfg, email)
+	file := filepath.Join(dir, name)
+	if err := saveRefresh(file, token.RefreshToken); err != nil {
+		return nil, err
+	}
+	record := accountRecord{Email: email, Client: abs, ClientID: cfg.ClientID, Scope: cfg.Scopes[0], File: name}
+	if err := rememberAccount(record); err != nil {
+		return nil, err
+	}
+	return &mailbox{email: email, g: signedClient(parent, cfg, file, token)}, nil
+}
+
+// adoptLegacy migrates the original single-account session file into the
+// account registry, so an existing login keeps working after upgrading.
+func adoptLegacy(parent context.Context, path string, write bool) (*mailbox, error) {
+	cfg, err := desktop(path)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Scopes = []string{scopeFor(write)}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := sessionPath(cfg, path)
+	if err != nil {
+		return nil, err
+	}
+	t, err := resume(parent, cfg, legacy)
+	if err != nil || t == nil {
+		return nil, err
+	}
+	b := &mailbox{g: signedClient(parent, cfg, legacy, t)}
+	email, err := b.g.account(parent)
+	if err != nil {
+		return nil, err
+	}
+	b.email = email
+	dir, err := sessionDir()
+	if err != nil {
+		return nil, err
+	}
+	name := accountSessionFile(cfg, email)
+	data, err := os.ReadFile(legacy)
+	if err != nil {
+		return nil, err
+	}
+	if err := saveRefresh(filepath.Join(dir, name), string(data)); err != nil {
+		return nil, err
+	}
+	return b, rememberAccount(accountRecord{Email: email, Client: abs, ClientID: cfg.ClientID, Scope: cfg.Scopes[0], File: name})
+}
+
+func consent(parent context.Context, cfg oauth2.Config, manual bool) (*oauth2.Token, error) {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return gmail{}, err
+		return nil, err
 	}
 	cfg.RedirectURL = "http://" + l.Addr().String() + "/callback"
 	state, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
@@ -91,7 +155,7 @@ func signIn(parent context.Context, path string, write, reauth, manual bool) (gm
 		l.Close()
 		code, err = manualCode(ctx, cfg.RedirectURL, state)
 		if err != nil {
-			return gmail{}, err
+			return nil, err
 		}
 	} else {
 		ch := make(chan string, 1)
@@ -109,21 +173,18 @@ func signIn(parent context.Context, path string, write, reauth, manual bool) (gm
 		}
 		select {
 		case <-ctx.Done():
-			return gmail{}, ctx.Err()
+			return nil, ctx.Err()
 		case code = <-ch:
 		}
 	}
 	if code == "" {
-		return gmail{}, errors.New("sign-in cancelled")
+		return nil, errors.New("sign-in cancelled")
 	}
 	token, err := cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return gmail{}, errors.New("Google OAuth exchange failed")
+		return nil, errors.New("Google OAuth exchange failed")
 	}
-	if err := saveRefresh(file, token.RefreshToken); err != nil {
-		return gmail{}, err
-	}
-	return signedClient(parent, cfg, file, token), nil
+	return token, nil
 }
 
 func redirectCode(raw, redirect, state string) (string, error) {

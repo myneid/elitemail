@@ -12,7 +12,7 @@ func TestHTML(t *testing.T) {
 	msg := letter{}
 	msg.Payload.MimeType = "text/html"
 	msg.Payload.Body.Data = base64.RawURLEncoding.EncodeToString([]byte("<b>OK</b>"))
-	if msg.parse(0).HTML != "<b>OK</b>" {
+	if msg.parse(0, "me@example.org").HTML != "<b>OK</b>" {
 		t.Fatal("HTML missing")
 	}
 	for _, raw := range []string{"javascript:x", "https://user@host/path", "file:///etc", "data:x", "https://x\n"} {
