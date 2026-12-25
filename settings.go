@@ -52,9 +52,13 @@ type accountPanel struct {
 	link   string
 	// write is the access level chosen in the add form.
 	write bool
+	// needClient is true when the add form has to ask for a client JSON
+	// file because none is remembered yet.
+	needClient bool
+	// client is the remembered OAuth client a new account will reuse.
+	client oauthClient
 	// auth is the sign-in waiting on Google, if any.
 	auth   *pendingAuth
-	client string
 	target string
 }
 
@@ -258,11 +262,19 @@ func (s *screen) panelListKey(k string, key tea.KeyPressMsg) tea.Cmd {
 			break
 		}
 		p.mode = panelAdd
-		p.field = fieldClient
 		p.values = [2]string{"", ""}
 		p.cursor = 0
 		p.write = true
 		p.status = ""
+		// Reuse the client EliteMail is already set up with, so adding an
+		// account is just a Google sign-in. Only a first run has to name a
+		// client JSON file.
+		p.client, p.needClient = knownClient()
+		p.needClient = !p.needClient
+		p.field = fieldAccess
+		if p.needClient {
+			p.field = fieldClient
+		}
 	case "enter":
 		if !s.live {
 			p.status = offlineNotice
@@ -328,7 +340,7 @@ func (s *screen) panelEditKey(k string, key tea.KeyPressMsg) tea.Cmd {
 		if !ok {
 			return nil
 		}
-		return s.startAuth(r.Client, !r.writable())
+		return s.startAuthFor(r, !r.writable())
 	case "enter":
 		if p.field == fieldSignature {
 			p.insert("\n")
@@ -375,7 +387,17 @@ func (s *screen) panelAddKey(k string, key tea.KeyPressMsg) tea.Cmd {
 		p.mode = panelList
 		p.status = ""
 		return nil
+	case "ctrl+o":
+		// Escape hatch: sign in through a different OAuth client.
+		p.needClient = true
+		p.field = fieldClient
+		p.cursor = len(p.values[fieldClient])
+		p.status = ""
+		return nil
 	case "tab", "shift+tab":
+		if !p.needClient {
+			return nil
+		}
 		p.field = (p.field + 1) % addFields
 		p.cursor = len(p.values[fieldClient])
 		return nil
@@ -395,6 +417,9 @@ func (s *screen) panelAddKey(k string, key tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 	case "enter":
+		if !p.needClient {
+			return s.startAuth("", p.write)
+		}
 		return s.startAuth(strings.TrimSpace(p.values[fieldClient]), p.write)
 	case "backspace":
 		if p.field == fieldClient {
@@ -444,30 +469,47 @@ func (p *accountPanel) insert(text string) {
 	p.status = ""
 }
 
-// startAuth opens a Google consent for a client file. The link is shown
-// before waiting so a failed browser launch is still recoverable.
-func (s *screen) startAuth(client string, write bool) tea.Cmd {
+// startAuth signs in with Google. An empty path reuses the remembered
+// OAuth client, which is the normal case once EliteMail is set up.
+func (s *screen) startAuth(path string, write bool) tea.Cmd {
 	p := &s.panel
-	if client == "" {
-		p.status = "Enter the path to a Desktop OAuth client JSON file"
-		return nil
+	if path != "" {
+		if _, err := os.Stat(path); err != nil {
+			p.status = "Cannot read " + path
+			return nil
+		}
 	}
-	if _, err := os.Stat(client); err != nil {
-		p.status = "Cannot read " + client
-		return nil
-	}
-	// The modal can only finish a sign-in that redirects back to this
-	// machine. Over SSH the loopback listener is on the wrong end of the
-	// connection, so say so instead of showing a link that cannot work.
-	if s.manualAuth {
-		p.status = "Remote session · add accounts with -add-account PATH -no-browser"
-		return nil
-	}
-	cfg, err := clientConfig(client, write)
+	client, err := addClient(path)
 	if err != nil {
 		p.status = err.Error()
 		return nil
 	}
+	return s.beginAuth(client, write)
+}
+
+// startAuthFor re-authorises one saved account with its own client, not
+// whichever client happens to be remembered first.
+func (s *screen) startAuthFor(r accountRecord, write bool) tea.Cmd {
+	client, err := resolveClient(r)
+	if err != nil {
+		s.panel.status = err.Error()
+		return nil
+	}
+	return s.beginAuth(client, write)
+}
+
+// beginAuth opens the Google consent. The link is shown before waiting so
+// a failed browser launch is still recoverable.
+func (s *screen) beginAuth(client oauthClient, write bool) tea.Cmd {
+	p := &s.panel
+	// The modal can only finish a sign-in that redirects back to this
+	// machine. Over SSH the loopback listener is on the wrong end of the
+	// connection, so say so instead of showing a link that cannot work.
+	if s.manualAuth {
+		p.status = "Remote session · add accounts with -add -no-browser"
+		return nil
+	}
+	cfg := client.config(write)
 	auth, err := beginConsent(cfg, false)
 	if err != nil {
 		p.status = "Could not start sign-in: " + err.Error()
@@ -477,13 +519,13 @@ func (s *screen) startAuth(client string, write bool) tea.Cmd {
 	p.mode = panelAuth
 	p.status = ""
 	openBrowser(s.ctx, auth.link)
-	ctx, path := s.ctx, client
+	ctx := s.ctx
 	return func() tea.Msg {
 		token, err := auth.wait(ctx)
 		if err != nil {
 			return authReady{err: err}
 		}
-		box, rec, err := registerToken(ctx, cfg, path, token)
+		box, rec, err := registerToken(ctx, cfg, client, token)
 		return authReady{box, rec, err}
 	}
 }
@@ -601,7 +643,14 @@ func (s *screen) panelView(w, h int) string {
 		hint = "Tab field · Ctrl+S save · Ctrl+U re-authorise · Esc back"
 	case panelAdd:
 		title = "Add account"
-		rows = append(rows, p.fieldRow("OAuth client JSON", p.values[fieldClient], p.field == fieldClient, inner)...)
+		if p.needClient {
+			rows = append(rows, "  EliteMail needs a Google Desktop OAuth client", "  once. It is remembered for later accounts.", "")
+			rows = append(rows, p.fieldRow("OAuth client JSON", p.values[fieldClient], p.field == fieldClient, inner)...)
+		} else {
+			rows = append(rows,
+				"  Sign in with Google to add an account.",
+				"  Using the saved OAuth client · "+p.client.short())
+		}
 		rows = append(rows, "")
 		access := "read-only"
 		if p.write {
@@ -612,7 +661,10 @@ func (s *screen) panelView(w, h int) string {
 			marker = "▸ "
 		}
 		rows = append(rows, marker+"Access: "+access, "    Space toggles")
-		hint = "Tab field · Enter sign in with Google · Esc back"
+		hint = "Enter sign in with Google · Ctrl+O other client · Esc back"
+		if p.needClient {
+			hint = "Tab field · Enter sign in with Google · Esc back"
+		}
 	case panelAuth:
 		title = "Waiting for Google"
 		rows = append(rows, "  A browser window should have opened.", "  If not, open this link:", "")
@@ -655,46 +707,70 @@ func (p *accountPanel) fieldRow(label, value string, focus bool, inner int) []st
 	return out
 }
 
-// wrapRaw splits text into display-width chunks without losing characters.
+// wrapRaw splits text into display-width chunks without losing
+// characters, breaking at a space when there is a sensible one. A long
+// link has none, so it still splits mid-token rather than overflowing.
 func wrapRaw(s string, n int) []string {
-	if n < 4 {
-		n = 4
-	}
-	if s == "" {
-		return []string{""}
+	if n < 8 {
+		n = 8
 	}
 	var out []string
-	for s != "" {
+	for uniseg.StringWidth(clean(s)) > n {
 		part, rest, _ := split(s, n)
 		if part == "" {
 			break
 		}
+		if i := strings.LastIndex(part, " "); i > n/3 {
+			part, rest = s[:i], s[i+1:]
+		}
 		out = append(out, part)
 		s = rest
+	}
+	if s != "" || len(out) == 0 {
+		out = append(out, s)
 	}
 	return out
 }
 
-// card frames the modal contents in a rounded border.
-func card(title string, rows []string, hint string, inner, h int) string {
-	// Wrap rather than clip: a long address or status must stay readable on
-	// a narrow terminal.
-	wrapped := make([]string, 0, len(rows))
+// wrapBlock wraps every line to the card width, keeping each line's own
+// indent and indenting what spills over so it reads as a continuation.
+func wrapBlock(rows []string, inner int) []string {
+	out := make([]string, 0, len(rows))
 	for _, r := range rows {
 		if uniseg.StringWidth(clean(r)) <= inner {
-			wrapped = append(wrapped, r)
+			out = append(out, r)
 			continue
 		}
-		indent := r[:len(r)-len(strings.TrimLeft(r, " "))]
-		for i, chunk := range wrapRaw(strings.TrimLeft(r, " "), inner-len(indent)) {
-			if i == 0 {
-				wrapped = append(wrapped, indent+chunk)
+		body := strings.TrimLeft(r, " ")
+		indent := r[:len(r)-len(body)]
+		cont := indent + "  "
+		if len(cont) > inner/2 {
+			cont = indent
+		}
+		first := true
+		for _, chunk := range wrapRaw(body, inner-len(indent)) {
+			if first {
+				out = append(out, indent+chunk)
+				first = false
 				continue
 			}
-			wrapped = append(wrapped, indent+chunk)
+			out = append(out, wrapTail(cont+chunk, inner)...)
 		}
 	}
-	rows = wrapped
+	return out
+}
+
+// wrapTail keeps an indented continuation inside the card.
+func wrapTail(s string, inner int) []string {
+	if uniseg.StringWidth(clean(s)) <= inner {
+		return []string{s}
+	}
+	return wrapRaw(s, inner)
+}
+
+// card frames the modal contents in a rounded border.
+func card(title string, rows []string, hint string, inner, h int) string {
+	rows = wrapBlock(rows, inner)
 	limit := max(3, h-6)
 	if len(rows) > limit {
 		rows = rows[:limit]
@@ -710,7 +786,10 @@ func card(title string, rows []string, hint string, inner, h int) string {
 		b.WriteString(paint(muted, "│") + cell(r, inner, "37") + paint(muted, "│") + "\n")
 	}
 	if hint != "" {
-		b.WriteString(paint(muted, "│") + cell(" "+hint, inner, accent) + paint(muted, "│") + "\n")
+		// The key list is the one thing that must never be cut off.
+		for _, line := range wrapBlock([]string{" " + hint}, inner) {
+			b.WriteString(paint(muted, "│") + cell(line, inner, accent) + paint(muted, "│") + "\n")
+		}
 	}
 	b.WriteString(paint(accent, "╰"+strings.Repeat("─", inner)+"╯"))
 	return b.String()

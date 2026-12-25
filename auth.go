@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/charmbracelet/x/term"
@@ -24,20 +23,12 @@ import (
 const readScope = "https://www.googleapis.com/auth/gmail.readonly"
 
 func desktop(path string) (oauth2.Config, error) {
-	var f struct {
-		Installed struct {
-			ID     string `json:"client_id"`
-			Secret string `json:"client_secret"`
-		} `json:"installed"`
-	}
-	data, err := os.ReadFile(path)
+	c, err := desktopClient(path)
 	if err != nil {
 		return oauth2.Config{}, err
 	}
-	if json.Unmarshal(data, &f) != nil || f.Installed.ID == "" || f.Installed.Secret == "" {
-		return oauth2.Config{}, errors.New("expected a Google Desktop OAuth client JSON file")
-	}
-	return oauth2.Config{ClientID: f.Installed.ID, ClientSecret: f.Installed.Secret, Scopes: []string{readScope}, Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.google.com/o/oauth2/v2/auth", TokenURL: "https://oauth2.googleapis.com/token", AuthStyle: oauth2.AuthStyleInParams}}, nil
+	cfg := c.config(false)
+	return cfg, nil
 }
 func callback(state string, ch chan<- string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -57,40 +48,44 @@ func callback(state string, ch chan<- string) http.HandlerFunc {
 }
 
 // addAccount runs a fresh Google consent and registers the result as an
-// additional account. Existing accounts are left untouched.
+// additional account. Existing accounts are left untouched. An empty path
+// reuses the client EliteMail was already set up with.
 func addAccount(parent context.Context, path string, write, manual bool) (*mailbox, error) {
-	cfg, err := clientConfig(path, write)
+	client, err := addClient(path)
 	if err != nil {
 		return nil, err
 	}
+	cfg := client.config(write)
 	token, err := consent(parent, cfg, manual)
 	if err != nil {
 		return nil, err
 	}
-	b, _, err := registerToken(parent, cfg, path, token)
+	b, _, err := registerToken(parent, cfg, client, token)
 	return b, err
 }
 
-// clientConfig reads a Desktop OAuth client file and scopes it for the
-// access level being requested.
-func clientConfig(path string, write bool) (oauth2.Config, error) {
-	cfg, err := desktop(path)
-	if err != nil {
-		return oauth2.Config{}, err
+// addClient picks the OAuth client a new account signs in with: the file
+// named, otherwise the one already remembered.
+func addClient(path string) (oauthClient, error) {
+	if path != "" {
+		return desktopClient(path)
 	}
-	cfg.Scopes = []string{scopeFor(write)}
-	return cfg, nil
+	if c, ok := knownClient(); ok {
+		return c, nil
+	}
+	return oauthClient{}, errors.New("no OAuth client saved yet; use -add-account PATH with a Desktop OAuth client JSON file")
 }
 
 // registerToken turns a completed consent into a saved account: it asks
 // Gmail who signed in, stores the refresh token under that address and
 // records the account. Callers get back a ready mailbox.
-func registerToken(parent context.Context, cfg oauth2.Config, clientPath string, token *oauth2.Token) (*mailbox, accountRecord, error) {
+func registerToken(parent context.Context, cfg oauth2.Config, client oauthClient, token *oauth2.Token) (*mailbox, accountRecord, error) {
 	if token == nil || token.RefreshToken == "" {
 		return nil, accountRecord{}, errors.New("Google did not return a refresh token; try again")
 	}
-	abs, err := filepath.Abs(clientPath)
-	if err != nil {
+	// Remember the client before the account, so a saved login never
+	// depends on the downloaded JSON file still being there.
+	if err := rememberClient(client); err != nil {
 		return nil, accountRecord{}, err
 	}
 	dir, err := sessionDir()
@@ -108,7 +103,7 @@ func registerToken(parent context.Context, cfg oauth2.Config, clientPath string,
 	if err := saveRefresh(file, token.RefreshToken); err != nil {
 		return nil, accountRecord{}, err
 	}
-	record := accountRecord{Email: email, Client: abs, ClientID: cfg.ClientID, Scope: cfg.Scopes[0], File: name}
+	record := accountRecord{Email: email, Client: client.Source, ClientID: cfg.ClientID, Scope: cfg.Scopes[0], File: name}
 	// An account being re-authorised keeps the label and signature it had.
 	if existing, err := findAccount(email); err == nil && existing != nil {
 		record.Label, record.Signature = existing.Label, existing.Signature
@@ -122,15 +117,11 @@ func registerToken(parent context.Context, cfg oauth2.Config, clientPath string,
 // adoptLegacy migrates the original single-account session file into the
 // account registry, so an existing login keeps working after upgrading.
 func adoptLegacy(parent context.Context, path string, write bool) (*mailbox, error) {
-	cfg, err := desktop(path)
+	client, err := desktopClient(path)
 	if err != nil {
 		return nil, err
 	}
-	cfg.Scopes = []string{scopeFor(write)}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
+	cfg := client.config(write)
 	legacy, err := sessionPath(cfg, path)
 	if err != nil {
 		return nil, err
@@ -157,7 +148,10 @@ func adoptLegacy(parent context.Context, path string, write bool) (*mailbox, err
 	if err := saveRefresh(filepath.Join(dir, name), string(data)); err != nil {
 		return nil, err
 	}
-	return b, rememberAccount(accountRecord{Email: email, Client: abs, ClientID: cfg.ClientID, Scope: cfg.Scopes[0], File: name})
+	if err := rememberClient(client); err != nil {
+		return nil, err
+	}
+	return b, rememberAccount(accountRecord{Email: email, Client: client.Source, ClientID: cfg.ClientID, Scope: cfg.Scopes[0], File: name})
 }
 
 // consentWindow is how long Google has to come back with a code.
@@ -247,8 +241,9 @@ func (p *pendingAuth) wait(parent context.Context) (*oauth2.Token, error) {
 }
 
 // openBrowser asks the desktop to show the sign-in page. A failure is not
-// fatal: the caller always has the link to open by hand.
-func openBrowser(ctx context.Context, link string) {
+// fatal: the caller always has the link to open by hand. It is a variable
+// so tests can exercise sign-in without launching a browser.
+var openBrowser = func(ctx context.Context, link string) {
 	open := "xdg-open"
 	if runtime.GOOS == "darwin" {
 		open = "open"
