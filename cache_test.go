@@ -16,24 +16,24 @@ func TestAccountIsolation(t *testing.T) {
 		return s
 	}
 	a := open("a@example.org")
-	if err := a.save(batch{tab: 0, mail: demo().visible()}); err != nil {
+	if err := a.save(batch{account: "a@example.org", tab: 0, mail: demo().visible()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.save(batch{tab: 0, err: errors.New("offline")}); err == nil {
 		t.Fatal("failed sync saved")
 	}
 	other := model{}
-	if err := open("b@example.org").restore(&other); err != nil || len(other.mail) != 0 {
+	if err := open("b@example.org").restore(&other, "b@example.org"); err != nil || len(other.mail) != 0 {
 		t.Fatal("mixed accounts", err)
 	}
 	m := model{}
-	if err := open("a@example.org").restore(&m); err != nil || len(m.mail) != 3 {
+	if err := open("a@example.org").restore(&m, "a@example.org"); err != nil || len(m.mail) != 3 {
 		t.Fatal("restore", err)
 	}
 	if err := a.save(batch{tab: 0}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.restore(&m); err != nil || len(m.mail) != 0 {
+	if err := a.restore(&m, "a@example.org"); err != nil || len(m.mail) != 0 {
 		t.Fatal("empty refresh", err)
 	}
 }

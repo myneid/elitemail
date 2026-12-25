@@ -46,13 +46,12 @@ func TestReplySelection(t *testing.T) {
 	if s.replyID != "review1" {
 		t.Fatal("click")
 	}
-	s.reader = newGmail("test")
-	s.reader.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+	s.mock(fake(func(r *http.Request) (*http.Response, error) {
 		if !strings.HasSuffix(r.URL.Path, "/messages/review1/trash") {
 			t.Fatal("wrong target")
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"review1"}`))}, nil
-	})
+	}))
 	s.Update(actionKey('d'))
 	_, cmd := s.Update(actionKey('y'))
 	if cmd == nil {
@@ -101,10 +100,9 @@ func TestThreadAPI(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	p := g.getFolder(context.Background(), system[3], "")
-	s := model{live: true}
+	p := g.getFolder(context.Background(), system[3], "", "me@example.org")
+	s := model{live: true, boxes: []*mailbox{{email: "me@example.org", pages: map[int]folderPage{3: p}}}}
 	s.folder = 3
-	s.pages = map[int]folderPage{3: p}
 	a := s.visible()
 	if len(a) != 1 || a[0].ID != "second" || len(a[0].Members) != 2 || !a[0].Sent {
 		t.Fatal("thread response")

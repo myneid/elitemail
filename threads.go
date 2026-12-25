@@ -19,7 +19,7 @@ type threadMeta struct {
 	Members        []message `json:"-"`
 }
 
-func (g gmail) threadPage(ctx context.Context, args url.Values, tab int) folderPage {
+func (g gmail) threadPage(ctx context.Context, args url.Values, tab int, account string) folderPage {
 	var list struct {
 		Threads       []struct{ ID string }
 		NextPageToken string
@@ -39,7 +39,7 @@ func (g gmail) threadPage(ctx context.Context, args url.Values, tab int) folderP
 			return folderPage{err: err}
 		}
 		for _, l := range thread.Messages {
-			m := l.parse(tab)
+			m := l.parse(tab, account)
 			if m.Trashed && args.Get("q") != "in:trash" || m.Spam && args.Get("q") != "in:spam" {
 				continue
 			}
@@ -53,9 +53,9 @@ func (m message) matches(q string) bool {
 	return q == "" || strings.Contains(strings.ToLower(m.Subject+" "+m.From+" "+m.Body), q)
 }
 func (m model) visible() []message {
-	src := m.mail
+	src := m.inboxMail()
 	if m.live && m.folder > 0 {
-		src = m.pages[m.folder].mail
+		src = m.folderMail(m.folder)
 	}
 	var rows []message
 	byID := map[string]int{}
@@ -64,14 +64,14 @@ func (m model) visible() []message {
 			continue
 		}
 		if v.ThreadID != "" {
-			if i, ok := byID[v.ThreadID]; ok {
+			if i, ok := byID[v.key()]; ok {
 				if rows[i].Members == nil {
 					rows[i].Members = []message{rows[i]}
 				}
 				rows[i].Members = append(rows[i].Members, v)
 				continue
 			}
-			byID[v.ThreadID] = len(rows)
+			byID[v.key()] = len(rows)
 		}
 		rows = append(rows, v)
 	}
@@ -161,7 +161,7 @@ func (v message) summary() string {
 func (m model) unreadCounts() [4]int {
 	var counts [4]int
 	var seen [4]map[string]bool
-	for _, v := range m.mail {
+	for _, v := range m.inboxMail() {
 		if !v.Unread || v.Tab < 0 || v.Tab >= 4 {
 			continue
 		}
@@ -169,10 +169,10 @@ func (m model) unreadCounts() [4]int {
 			if seen[v.Tab] == nil {
 				seen[v.Tab] = map[string]bool{}
 			}
-			if seen[v.Tab][v.ThreadID] {
+			if seen[v.Tab][v.key()] {
 				continue
 			}
-			seen[v.Tab][v.ThreadID] = true
+			seen[v.Tab][v.key()] = true
 		}
 		counts[v.Tab]++
 	}

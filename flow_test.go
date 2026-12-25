@@ -14,7 +14,16 @@ func TestClickTargets(t *testing.T) {
 	if m.tab != 1 {
 		t.Fatal("tab")
 	}
+	// The demo signs in two accounts, so the folder list starts below them.
 	m.click(2, 4, 120, 30)
+	if m.box != 1 {
+		t.Fatal("account")
+	}
+	m.click(2, 3, 120, 30)
+	if m.box != allAccounts {
+		t.Fatal("all accounts")
+	}
+	m.click(2, 8, 120, 30)
 	if m.folder != 1 {
 		t.Fatal("folder")
 	}
@@ -34,16 +43,29 @@ func TestClickTargets(t *testing.T) {
 }
 func TestRefresh(t *testing.T) {
 	m := demo()
+	mine := m.boxes[0].email
 	first := m.mail[0]
-	m.apply(batch{tab: 0, err: errors.New("offline")})
-	if len(m.visible()) != 3 {
+	m.apply(batch{account: mine, tab: 0, err: errors.New("offline")})
+	if len(m.visible()) != 3 || m.tabError(0) == nil {
 		t.Fatal("lost inbox")
 	}
 	for range 2 {
-		m.apply(batch{tab: 0, mail: []message{first}})
+		m.apply(batch{account: mine, tab: 0, mail: []message{first}})
 	}
-	if len(m.visible()) != 1 || len(m.mail) != 6 || m.errors[0] != nil {
-		t.Fatal("replacement")
+	// A refresh replaces only the refreshed account's own tab.
+	if len(m.mail) != 9 || m.tabError(0) != nil {
+		t.Fatal("replacement", len(m.mail))
+	}
+	if len(m.visible()) != 2 {
+		t.Fatal("other account dropped", len(m.visible()))
+	}
+	m.selectAccount(1)
+	if len(m.visible()) != 1 {
+		t.Fatal("single account view")
+	}
+	m.selectAccount(allAccounts)
+	if len(m.visible()) != 2 {
+		t.Fatal("merged view")
 	}
 }
 func TestCallback(t *testing.T) {

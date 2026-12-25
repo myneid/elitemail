@@ -56,7 +56,10 @@ func (s *snapshot) save(b batch) error {
 	_, err = s.db.Exec("INSERT OR REPLACE INTO inbox(tab,data) VALUES (?,?)", b.tab, data)
 	return err
 }
-func (s *snapshot) restore(m *model) error {
+
+// restore reloads one account's cached inbox and stamps every message with
+// the account it belongs to.
+func (s *snapshot) restore(m *model, account string) error {
 	rows, err := s.db.Query("SELECT tab,data FROM inbox ORDER BY tab")
 	if err != nil {
 		return err
@@ -70,6 +73,10 @@ func (s *snapshot) restore(m *model) error {
 		}
 		if b.tab < 0 || b.tab >= len(tabs) || json.Unmarshal(data, &b.mail) != nil {
 			return errors.New("invalid cache")
+		}
+		b.account = account
+		for i := range b.mail {
+			b.mail[i].Account = account
 		}
 		m.apply(b)
 		m.cached = true

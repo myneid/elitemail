@@ -9,22 +9,18 @@ import (
 )
 
 type screen struct {
-	recentReads   map[int]map[string]bool
+	recentReads   map[string]map[string]bool
 	readingIDs    map[string]bool
-	signature     string
-	sigFailed     bool
 	generation    int
-	account       string
 	draft         *editor
 	privateAlerts bool
 	actionState
 	htmlState
 	model
-	w, h    int
-	ctx     context.Context
-	reader  gmail
-	store   *snapshot
-	updates chan batch
+	w, h      int
+	ctx       context.Context
+	updates   chan batch
+	remaining int
 }
 
 func (s *screen) next() tea.Cmd {
@@ -46,17 +42,32 @@ func (s *screen) sync() tea.Cmd {
 	if !s.live || s.updates != nil {
 		return nil
 	}
+	boxes := s.active()
+	if len(boxes) == 0 {
+		return nil
+	}
 	s.generation++
-	s.pending = [4]bool{true, true, true, true}
-	s.updates = make(chan batch, 4)
-	go s.reader.load(s.ctx, s.updates)
+	for _, b := range boxes {
+		b.pending = [4]bool{true, true, true, true}
+	}
+	s.remaining = len(tabs) * len(boxes)
+	s.updates = make(chan batch, s.remaining)
+	for _, b := range boxes {
+		box := b
+		go box.g.load(s.ctx, box.email, s.updates)
+	}
 	return s.next()
 }
 func (s *screen) Init() tea.Cmd {
 	if !s.live {
 		return nil
 	}
-	return tea.Batch(refreshTimer(), s.sync(), s.checkMail(""), func() tea.Msg { return s.reader.labels(s.ctx) })
+	cmds := []tea.Cmd{refreshTimer(), s.sync()}
+	for _, b := range s.boxes {
+		box := b
+		cmds = append(cmds, s.checkMail(box.email, ""), func() tea.Msg { return box.g.labels(s.ctx, box.email) })
+	}
+	return tea.Batch(cmds...)
 }
 func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if handled, cmd := s.threadInput(msg); handled {
@@ -71,7 +82,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case refreshDue:
 		return s, tea.Batch(refreshTimer(), s.autoRefresh())
 	case checkDue:
-		return s, s.checkMail(string(x))
+		return s, s.checkMail(x.account, x.cursor)
 	case mailCheck:
 		return s, s.afterCheck(x)
 	case tea.WindowSizeMsg:
@@ -139,14 +150,14 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case batch:
-		s.reconcileReads(x.tab, x.mail)
+		s.reconcileReads(x.account, x.tab, x.mail)
 		s.apply(x)
-		if x.err == nil && s.store != nil {
-			if err := s.store.save(x); err != nil {
+		if box := s.inbox(x.account); x.err == nil && box != nil && box.store != nil {
+			if err := box.store.save(x); err != nil {
 				s.cacheError = true
 			}
 		}
-		if x.tab == len(tabs)-1 {
+		if s.remaining--; s.remaining <= 0 {
 			s.updates = nil
 			return s, s.prepare()
 		}
@@ -171,7 +182,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 func (s *screen) View() tea.View {
 	if s.draft != nil {
-		v := tea.NewView(s.draft.view(s.w, s.h, s.account, s.writable))
+		v := tea.NewView(s.draft.view(s.w, s.h, s.writable))
 		v.AltScreen = true
 		// Keep the Kitty upload alive while the editor covers the reader.
 		// An empty clip hides every placement without dropping the picture.

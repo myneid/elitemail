@@ -7,11 +7,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
 )
+
+// accountSessionFile keys a refresh token by account, so several Gmail
+// logins sharing one OAuth client never overwrite each other.
+func accountSessionFile(cfg oauth2.Config, email string) string {
+	key := sha256.Sum256([]byte(strings.ToLower(email) + "\x00" + cfg.ClientID + "\x00" + cfg.Scopes[0]))
+	return fmt.Sprintf("%x.refresh", key)
+}
 
 func sessionPath(cfg oauth2.Config, client string) (string, error) {
 	root, err := os.UserConfigDir()

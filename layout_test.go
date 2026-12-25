@@ -8,8 +8,7 @@ import (
 )
 
 func TestAllTags(t *testing.T) {
-	m := model{live: true}
-	m.custom = []folderSpec{{name: "Example label", id: "label_1"}}
+	m := model{live: true, boxes: []*mailbox{{email: "me@example.org", custom: []folderSpec{{name: "Example label", id: "label_1"}}}}}
 	v := m.view(120, 30)
 	if strings.Contains(v, "Example label") || !strings.Contains(v, "All Tags") || !strings.Contains(v, "All Mail") {
 		t.Fatal("collapsed")

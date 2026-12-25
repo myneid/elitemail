@@ -33,12 +33,13 @@ func mailBell(tmux bool, preview string) string {
 }
 
 type mailCheck struct {
+	account string
 	preview string
 	cursor  string
 	arrived bool
 	err     error
 }
-type checkDue string
+type checkDue struct{ account, cursor string }
 
 // Begin at the current mailbox position, not the oldest cached message.
 func (g gmail) changes(ctx context.Context, cursor string, previews bool) mailCheck {
@@ -91,20 +92,38 @@ func (g gmail) changes(ctx context.Context, cursor string, previews bool) mailCh
 
 var errExpiredHistory = errors.New("expired Gmail history cursor")
 
-func (s *screen) checkMail(cursor string) tea.Cmd {
+func (s *screen) checkMail(account, cursor string) tea.Cmd {
+	box := s.inbox(account)
+	if box == nil {
+		return nil
+	}
 	previews := !s.privateAlerts
-	return func() tea.Msg { return s.reader.changes(s.ctx, cursor, previews) }
+	g, ctx, email := box.g, s.ctx, box.email
+	return func() tea.Msg {
+		check := g.changes(ctx, cursor, previews)
+		check.account = email
+		return check
+	}
 }
 func (s *screen) afterCheck(x mailCheck) tea.Cmd {
+	if box := s.inbox(x.account); box != nil {
+		box.cursor = x.cursor
+	}
 	delay := 30 * time.Second
 	if x.err != nil {
 		delay = 2 * time.Minute
 	}
-	next := tea.Tick(delay, func(time.Time) tea.Msg { return checkDue(x.cursor) })
+	account, cursor := x.account, x.cursor
+	next := tea.Tick(delay, func(time.Time) tea.Msg { return checkDue{account, cursor} })
 	if !x.arrived || x.err != nil {
 		return next
 	}
-	return tea.Batch(next, tea.Raw(mailBell(os.Getenv("TMUX") != "", x.preview)), s.autoRefresh())
+	preview := x.preview
+	// Say which mailbox rang when more than one account is signed in.
+	if len(s.boxes) > 1 && preview != "" {
+		preview = s.accountName(x.account) + ": " + preview
+	}
+	return tea.Batch(next, tea.Raw(mailBell(os.Getenv("TMUX") != "", preview)), s.autoRefresh())
 }
 
 // Strip terminal controls, bidi overrides and line breaks before base64 encoding.

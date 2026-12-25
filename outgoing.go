@@ -86,7 +86,7 @@ func replyDraft(m message, me string, all bool) (*editor, error) {
 	if all {
 		title = "Reply All"
 	}
-	return &editor{title: title, fields: [4]string{to, cc, subject, ""}, field: 3, thread: m.ThreadID, parent: m.MessageID, refs: m.References, original: subject}, nil
+	return &editor{title: title, account: me, fixedFrom: true, fields: [4]string{to, cc, subject, ""}, field: 3, thread: m.ThreadID, parent: m.MessageID, refs: m.References, original: subject}, nil
 }
 
 var messageIDPattern = regexp.MustCompile(`^<[^<>\s\x00-\x1f\x7f]+>$`)
