@@ -39,6 +39,12 @@ func (g gmail) change(ctx context.Context, id string, thread, trash bool) error 
 	}
 	return g.postAction(ctx, id, resource, op, body)
 }
+
+// markRead clears UNREAD on one message.
+func (g gmail) markRead(ctx context.Context, id string) error {
+	return g.postAction(ctx, id, "messages", "modify", `{"removeLabelIds":["UNREAD"]}`)
+}
+
 func (g gmail) postAction(ctx context.Context, id, resource, op, body string) error {
 	if !validID.MatchString(id) {
 		return errors.New("invalid message ID")

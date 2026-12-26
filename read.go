@@ -42,7 +42,7 @@ func (s *screen) markRead() tea.Cmd {
 	s.readingIDs[pending] = true
 	g, ctx, account := box.g, s.ctx, box.email
 	return func() tea.Msg {
-		return readResult{account, id, g.postAction(ctx, id, "messages", "modify", `{"removeLabelIds":["UNREAD"]}`)}
+		return readResult{account, id, g.markRead(ctx, id)}
 	}
 }
 

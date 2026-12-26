@@ -13,7 +13,7 @@ func TestSignatureAndInboxPaging(t *testing.T) {
 	s := &screen{ctx: context.Background()}
 	s.live = true
 	box := s.use("", "me@example.com")
-	box.g.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+	box.client().Transport = fake(func(r *http.Request) (*http.Response, error) {
 		if r.Method != "GET" {
 			t.Fatal("unexpected write")
 		}
@@ -66,7 +66,7 @@ func TestAutoPaging(t *testing.T) {
 		} else {
 			box.pages = map[int]folderPage{folder: {next: "next", mail: rows}}
 		}
-		box.g.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+		box.client().Transport = fake(func(r *http.Request) (*http.Response, error) {
 			q := r.URL.Query()
 			if q.Get("maxResults") != "50" || q.Get("pageToken") != "next" {
 				t.Fatal(q)

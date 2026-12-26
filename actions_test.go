@@ -22,7 +22,7 @@ func TestMailActions(t *testing.T) {
 		s := &screen{ctx: context.Background(), model: model{live: true, writable: true, mail: []message{{ID: "abc", Inbox: true}, {ID: "def", Inbox: true}}}}
 		box := s.use("fake", "me@example.org")
 		n := 0
-		box.g.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+		box.client().Transport = fake(func(r *http.Request) (*http.Response, error) {
 			n++
 			b, _ := io.ReadAll(r.Body)
 			if r.Method != "POST" || r.URL.Path != "/gmail/v1/users/me/messages/abc/"+tc.endpoint || string(b) != tc.body {
