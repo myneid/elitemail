@@ -20,6 +20,11 @@ func main() {
 	}
 }
 func run() error {
+	saved := flag.Bool("saved", false, "open saved IMAP and Gmail accounts")
+	incoming := flag.String("add-imap", "", "register an IMAP email address")
+	ih := flag.String("imap-host", "", "IMAP server hostname (TLS port 993)")
+	sh := flag.String("smtp-host", "", "SMTP server hostname")
+	sp := flag.Int("smtp-port", 587, "SMTP: 587 STARTTLS or 465 implicit TLS")
 	live := flag.Bool("live", false, "read Gmail with ELITEMAIL_ACCESS_TOKEN")
 	config := flag.String("config", "", "optional TOML settings file")
 	noBrowser := flag.Bool("no-browser", os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "", "print Google sign-in link and paste redirect URL (automatic over SSH)")
@@ -27,8 +32,8 @@ func run() error {
 	login := flag.String("login", "", "sign in with a Google Desktop OAuth JSON file")
 	add := flag.String("add-account", "", "add another Gmail account using a Desktop OAuth JSON file")
 	addSaved := flag.Bool("add", false, "add another Gmail account, reusing the saved OAuth client")
-	remove := flag.String("remove-account", "", "sign out one Gmail account by address")
-	list := flag.Bool("accounts", false, "list signed-in Gmail accounts and exit")
+	remove := flag.String("remove-account", "", "sign out one account by address")
+	list := flag.Bool("accounts", false, "list signed-in accounts and exit")
 	noCache := flag.Bool("no-cache", false, "do not read or write the local mail cache")
 	worker := flag.String("preview-worker", "", "absolute path to persistent offline HTML helper")
 	renderer := flag.String("renderer", "", "absolute path to trusted local HTML helper")
@@ -37,7 +42,10 @@ func run() error {
 	write := flag.Bool("write", false, "enable mark-read on selection, sending, archive and Trash (default on with -login; -write=false for read-only)")
 	privateAlerts := flag.Bool("private-alerts", false, "use generic new-mail alerts without sender or subject")
 	flag.Parse()
-	if *login != "" || *add != "" || *addSaved {
+	if *incoming != "" {
+		return registerIMAP(*incoming, *ih, *sh, *sp)
+	}
+	if *saved || *login != "" || *add != "" || *addSaved {
 		explicit := false
 		flag.Visit(func(f *flag.Flag) {
 			if f.Name == "write" {
@@ -95,9 +103,9 @@ func run() error {
 		defer func() { cancel(); app.worker.close() }()
 	}
 	app.remote = *remote
-	if *live || *login != "" || *add != "" || *addSaved {
+	if *saved || *live || *login != "" || *add != "" || *addSaved {
 		app.model = model{live: true, writable: *write}
-		boxes, err := openMailboxes(ctx, *login, *add, *addSaved, *reauth, *write, *noCache, *noBrowser)
+		boxes, err := openMailboxes(ctx, *login, *add, *addSaved, *reauth, *write, *noCache, *noBrowser, *saved)
 		if err != nil {
 			return err
 		}
@@ -124,8 +132,8 @@ func run() error {
 }
 
 // openMailboxes resolves every account EliteMail should open this run.
-func openMailboxes(ctx context.Context, login, add string, addSaved, reauth, write, noCache, manual bool) ([]*mailbox, error) {
-	if login == "" && add == "" && !addSaved {
+func openMailboxes(ctx context.Context, login, add string, addSaved, reauth, write, noCache, manual, saved bool) ([]*mailbox, error) {
+	if !saved && login == "" && add == "" && !addSaved {
 		token := os.Getenv("ELITEMAIL_ACCESS_TOKEN")
 		if token == "" {
 			return nil, fmt.Errorf("use -login PATH or set ELITEMAIL_ACCESS_TOKEN")
@@ -179,14 +187,14 @@ func openMailboxes(ctx context.Context, login, add string, addSaved, reauth, wri
 		}
 	}
 	if len(records) == 0 {
-		return nil, fmt.Errorf("no Gmail accounts are signed in; use -add-account PATH")
+		return nil, fmt.Errorf("no accounts saved; use -add-imap or -add-account")
 	}
 	boxes, failures := openAccounts(ctx, records)
 	for _, f := range failures {
 		fmt.Fprintln(os.Stderr, "Skipping account:", f)
 	}
 	if len(boxes) == 0 {
-		return nil, fmt.Errorf("every saved Gmail login failed; sign in again with -add-account PATH")
+		return nil, fmt.Errorf("could not open any saved accounts")
 	}
 	for _, b := range boxes {
 		b.write = write
