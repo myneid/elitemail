@@ -1,6 +1,6 @@
 # EliteMail
 
-An independent, keyboard-driven Gmail reader for macOS and Linux. MIT licensed.
+An independent, keyboard-driven Gmail and IMAP client for macOS and Linux. MIT licensed.
 Early Go preview. No account, browser or network access needed for the demo.
 
 ## Build
@@ -13,6 +13,27 @@ Use Go 1.26+ and run:
 
 Optional: make cross builds static Linux and native macOS binaries for amd64
 and arm64. Local binaries are unsigned; this is not a packaged release.
+
+## IMAP and SMTP (preview)
+
+Use your provider's actual hostnames. The terminal prompts for one app password
+without echoing it. Both servers use your full email address as the username.
+
+    ./bin/elitemail -add-imap me@example.org -imap-host imap.example.org -smtp-host smtp.example.org
+    ./bin/elitemail -saved -write=false
+
+Registration saves locally without testing the login. Run with `-saved` to
+open all registered accounts with writes enabled where permitted. IMAP uses
+TLS on 993. SMTP uses STARTTLS on 587 or implicit TLS with `-smtp-port 465`
+and AUTH PLAIN inside TLS. Passwords are **plaintext** in credentials.json
+(mode 0600) under the elitemail user config directory. Protect backups too.
+
+IMAP inbox messages appear individually in Primary, 25 per page. Previews
+use the first 1 MiB of each message. Starred and Unread filter the inbox.
+Browse other mailboxes by name. Archive and Trash require server MOVE support
+and matching folders. Gmail-only categories and conversation grouping are
+not available for IMAP. SMTP does not append a separate Sent copy; whether
+one appears depends on your provider.
 
 ## Conversations
 
