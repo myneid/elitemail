@@ -217,13 +217,12 @@ func TestOpenIMAPReportsClearly(t *testing.T) {
 	if err := rememberCredentials(imapCreds("me@fastmail.com")); err != nil {
 		t.Fatal(err)
 	}
-	_, err = openAccount(context.Background(), rec)
-	if err == nil || !strings.Contains(err.Error(), "not finished") {
-		t.Fatalf("expected an honest unfinished notice, got %v", err)
+	b, err := openAccount(context.Background(), rec)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Whatever it says, it must not blame a Google OAuth client.
-	if strings.Contains(strings.ToLower(err.Error()), "oauth") {
-		t.Fatalf("IMAP account fell through to the OAuth path: %v", err)
+	if _, ok := b.g.(imapProvider); !ok {
+		t.Fatal("wrong provider")
 	}
 }
 
