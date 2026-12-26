@@ -143,24 +143,34 @@ func (m model) sidebar() []sidebarEntry {
 func (m model) entryStyle(e sidebarEntry) string {
 	switch e.kind {
 	case entryHeader:
-		return accent
+		return "sideHead"
 	case entryAccount:
 		if e.index == m.box {
-			return "1;97;44"
+			return "sideOn"
 		}
-		return "37"
+		return "side"
 	case entryTags:
 		if !m.tagsOpen && m.folder >= len(system) {
-			return "1;97;44"
+			return "sideOn"
 		}
-		return accent
+		return "sideHead"
 	case entrySettings:
-		return "37"
+		return "settings"
 	}
 	if e.index == m.folder {
-		return "1;97;44"
+		return "sideOn"
 	}
-	return "37"
+	if e.kind == entryFolder {
+		switch e.index {
+		case 1:
+			return "starSide"
+		case 2:
+			return "unreadSide"
+		case 9:
+			return "trashSide"
+		}
+	}
+	return "side"
 }
 
 func (m *model) toggleTags(h int) {

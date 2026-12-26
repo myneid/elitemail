@@ -147,8 +147,6 @@ func split(s string, n int) (string, string, int) {
 	return s[:i], s[i:], w
 }
 
-var paint = func(style, text string) string { return text }
-
 func cell(s string, n int, style string) string {
 	if n <= 0 {
 		return ""
@@ -289,9 +287,9 @@ func (m *model) view(w, h int) string {
 		header = ""
 	}
 	if m.writable && buttonStart(w) == 2 {
-		out.WriteString(tagged("  "+title, header, w, "97;44", "1;97;44") + "\r\n")
+		out.WriteString(tagged("  "+title, header, w, "bar", "scope") + "\r\n")
 	} else {
-		out.WriteString(cell("  EliteMail", 14, active) + tagged("  "+title, header, w-14, "97;44", "1;97;44") + "\r\n")
+		out.WriteString(cell(" ◆ EliteMail", 14, "brand") + tagged("  "+title, header, w-14, "bar", "scope") + "\r\n")
 	}
 	counts := m.unreadCounts()
 	for i, t := range tabs {
@@ -302,9 +300,9 @@ func (m *model) view(w, h int) string {
 		} else if m.tabError(i) != nil {
 			badge = "!"
 		}
-		style := "36"
+		style := tabColors[i]
 		if m.folder == 0 && i == m.tab {
-			style = active
+			style += "-on"
 		}
 		if w < 60 {
 			t = t[:3]
@@ -316,39 +314,30 @@ func (m *model) view(w, h int) string {
 	for y := 0; y < h-3; y++ {
 		out.WriteString("\r\n")
 		if left > 0 {
-			s, style := "", "37"
+			s, style := "", "side"
 			if i := y + m.folderTop; i >= 0 && i < len(rows) {
 				s = " " + rows[i].label
 				style = m.entryStyle(rows[i])
 			}
-			out.WriteString(cell(s, left-1, style) + cell("│", 1, muted))
+			out.WriteString(cell(s, left-1, style) + cell("│", 1, "rule"))
 		}
 		if mid > 0 {
-			s, style, tag := "", "37", ""
+			s, style, tag := "", "list", ""
+			var row string
 			i := start + (y-1)/2
 			if y == 0 {
 				s = fmt.Sprintf(" %s · %d", m.spec(m.folder).name, len(a))
-				style = accent
+				style = "listHead"
 			} else if i < len(a) {
 				v := a[i]
 				if y%2 == 1 {
-					s = "   " + v.participants()
-					if v.Unread {
-						s = " ● " + v.participants()
-						style = "1;97"
-					}
-					if v.Star {
-						s += " ★"
-					}
+					row = senderRow(v, mid-1, i == m.pos)
 				} else {
 					s = "   " + v.Subject
-					style = muted
+					style = "summary"
 					tag = m.accountTag(v)
-				}
-				if i == m.pos {
-					style = "97;44"
-					if y%2 == 1 {
-						style = "1;97;44"
+					if i == m.pos {
+						style = "97;44"
 					}
 				}
 			} else if y == 1 {
@@ -365,11 +354,14 @@ func (m *model) view(w, h int) string {
 					s = " " + err.Error()
 				}
 			}
-			tagStyle := muted
-			if i == m.pos && y%2 == 0 {
-				tagStyle = "97;44"
+			if row == "" {
+				tagStyle := "tag"
+				if y > 0 && i == m.pos {
+					tagStyle = "tagOn"
+				}
+				row = tagged(s, tag, mid-1, style, tagStyle)
 			}
-			out.WriteString(tagged(s, tag, mid-1, style, tagStyle) + cell("│", 1, muted))
+			out.WriteString(row + cell("│", 1, "rule"))
 		}
 		if right > 0 {
 			prefix := " "
@@ -382,7 +374,7 @@ func (m *model) view(w, h int) string {
 					s, style = m.replyHeader(thread, first+y-1)
 				case y == 0:
 					s = v.Subject
-					style = accent
+					style = "subject"
 					if len(m.boxes) > 1 && v.Account != "" {
 						tag = m.accountName(v.Account)
 					}
@@ -391,7 +383,7 @@ func (m *model) view(w, h int) string {
 					if v.Date != "" {
 						s += "  ·  " + v.Date
 					}
-					style = "1;97"
+					style = "sender"
 				case y == strip+2:
 					if strip > 0 {
 						s = "[ older   ] newer  ·  click a reply"
@@ -404,13 +396,18 @@ func (m *model) view(w, h int) string {
 					i := m.scroll + y - 3 - strip
 					if i >= 0 && i < len(lines) {
 						s = lines[i]
+						if strings.HasPrefix(strings.TrimSpace(s), ">") {
+							style = "quote"
+						} else if continued[i] || bodyURL.MatchString(s) {
+							style = "link"
+						}
 						if continued[i] {
 							prefix = "↪"
 						}
 					}
 				}
 			}
-			out.WriteString(tagged(prefix+s, tag, right, style, accent))
+			out.WriteString(tagged(prefix+s, tag, right, style, "readerTag"))
 		}
 	}
 	hint := " j/k mail  Enter read  / search  0 inbox  1–4 tabs  t tags  w wide  b sidebar  f folders  q quit"
@@ -420,7 +417,7 @@ func (m *model) view(w, h int) string {
 		hint = " Enter apply  Esc clear"
 	}
 	if !m.search {
-		hint = " H headers " + composeHint(m.reading) + hint
+		hint = " H headers " + composeHint(m.reading) + " " + hint
 		if m.showHeaders {
 			hint = " H message  j/k scroll headers  Esc back"
 		}
@@ -431,6 +428,6 @@ func (m *model) view(w, h int) string {
 	if m.live && !m.search && !m.showHeaders {
 		hint = " , settings " + hint
 	}
-	out.WriteString("\r\n" + cell(hint, w, active))
+	out.WriteString("\r\n" + shortcutBar(hint, w))
 	return out.String()
 }

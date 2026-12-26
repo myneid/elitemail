@@ -238,16 +238,3 @@ func overlay(backdrop, box string, w, h int) string {
 		lip.NewLayer(box).X(x).Y(y).Z(1),
 	).Render()
 }
-
-var palette = map[string]lip.Style{
-	active:    lip.NewStyle().Bold(true).Foreground(lip.Color("#09242c")).Background(lip.Color("#77e4d0")),
-	accent:    lip.NewStyle().Bold(true).Foreground(lip.Color("#87dfd3")),
-	muted:     lip.NewStyle().Foreground(lip.Color("#92a3bc")),
-	"97;44":   lip.NewStyle().Foreground(lip.Color("#cfdef8")).Background(lip.Color("#243b59")),
-	"1;97;44": lip.NewStyle().Bold(true).Foreground(lip.Color("#ffffff")).Background(lip.Color("#243b59")),
-	"1;97":    lip.NewStyle().Bold(true).Foreground(lip.Color("#f1f6fc")),
-	"36":      lip.NewStyle().Foreground(lip.Color("#a0bdd5")).Background(lip.Color("#152639")),
-	"37":      lip.NewStyle().Foreground(lip.Color("#c4d3e7")),
-}
-
-func init() { paint = func(style, text string) string { return palette[style].Render(text) } }
