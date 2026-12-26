@@ -100,8 +100,18 @@ func (b *mailbox) applySettings(r accountRecord) {
 	b.write = b.write && r.Scope != readScope
 }
 
+// Account kinds. An empty kind is Gmail, so an account list written
+// before IMAP existed still loads as what it was.
+const (
+	kindGmail = "gmail"
+	kindIMAP  = "imap"
+)
+
 type accountRecord struct {
-	Email    string `json:"email"`
+	Email string `json:"email"`
+	// Kind selects the protocol: empty or gmail for the Gmail API, imap
+	// for an IMAP server with SMTP for sending.
+	Kind     string `json:"kind,omitempty"`
 	Client   string `json:"client"`
 	ClientID string `json:"client_id"`
 	Scope    string `json:"scope"`
@@ -112,10 +122,37 @@ type accountRecord struct {
 	Signature string `json:"signature,omitempty"`
 }
 
-func (r accountRecord) writable() bool { return r.Scope != readScope }
+// imap reports whether this account speaks IMAP rather than the Gmail API.
+func (r accountRecord) imap() bool { return r.Kind == kindIMAP }
+
+// usable reports whether a saved record has everything its kind needs. A
+// record that fails this is dropped on load, so the check must not be
+// tightened without thought: it silently discards accounts.
+func (r accountRecord) usable() bool {
+	if r.Email == "" {
+		return false
+	}
+	if r.imap() {
+		// The servers and password live in credentials.json, keyed by
+		// address, so the record itself needs nothing more.
+		return true
+	}
+	return r.ClientID != "" && r.Scope != "" && r.File != "" && filepath.Base(r.File) == r.File
+}
+
+func (r accountRecord) writable() bool {
+	// IMAP has no read-only consent to respect; the server decides.
+	if r.imap() {
+		return true
+	}
+	return r.Scope != readScope
+}
 
 // access describes the account's consented scope in the settings list.
 func (r accountRecord) access() string {
+	if r.imap() {
+		return "IMAP"
+	}
 	if r.writable() {
 		return "read+write"
 	}
@@ -164,7 +201,7 @@ func loadRegistry() ([]accountRecord, error) {
 	}
 	keep := out[:0]
 	for _, r := range out {
-		if r.Email != "" && r.ClientID != "" && r.Scope != "" && r.File != "" && filepath.Base(r.File) == r.File {
+		if r.usable() {
 			keep = append(keep, r)
 		}
 	}
@@ -262,8 +299,16 @@ func forgetAccount(email string) (bool, error) {
 	for _, r := range list {
 		if strings.EqualFold(r.Email, email) {
 			removed = true
-			if dir, e := sessionDir(); e == nil {
-				os.Remove(filepath.Join(dir, r.File))
+			if !r.imap() && r.File != "" {
+				if dir, e := sessionDir(); e == nil {
+					os.Remove(filepath.Join(dir, r.File))
+				}
+			}
+			// Signing out must not leave an app password behind.
+			if r.imap() {
+				if e := forgetCredentials(r.Email); e != nil {
+					return false, e
+				}
 			}
 			continue
 		}
@@ -307,6 +352,9 @@ func openAccounts(ctx context.Context, list []accountRecord) ([]*mailbox, []erro
 }
 
 func openAccount(ctx context.Context, r accountRecord) (*mailbox, error) {
+	if r.imap() {
+		return openIMAP(ctx, r)
+	}
 	dir, err := sessionDir()
 	if err != nil {
 		return nil, err
@@ -382,9 +430,16 @@ func describeAccounts(list []accountRecord) string {
 		return "No Gmail accounts are signed in. Use -add-account PATH with a Desktop OAuth client JSON file.\n"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d signed-in Gmail account(s):\n", len(list))
+	fmt.Fprintf(&b, "%d signed-in account(s):\n", len(list))
 	for _, r := range list {
 		fmt.Fprintf(&b, "  %s  ·  %s", r.Email, r.access())
+		if r.imap() {
+			if c, ok := credentialsFor(r.Email); ok {
+				fmt.Fprintf(&b, "  ·  %s", c.IMAP.addr())
+			} else {
+				fmt.Fprint(&b, "  ·  no server details saved")
+			}
+		}
 		if r.Label != "" {
 			fmt.Fprintf(&b, "  ·  shown as %q", r.Label)
 		}
