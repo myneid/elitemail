@@ -401,7 +401,13 @@ func (d *editor) view(w, h int, write bool) string {
 	result := []string{cell(title, w, active)}
 	result = append(result, rows[start:min(len(rows), start+size)]...)
 	for len(result) < h-1 {
-		result = append(result, "")
+		result = append(result, cell("", w, "37"))
 	}
-	return strings.Join(append(result, cell(hint, w, active)), "\n")
+	footer := cell(hint, w, "bar")
+	if d.discard {
+		footer = cell(hint, w, "warning")
+	} else if d.review != nil {
+		footer = cell(hint, w, active)
+	}
+	return strings.Join(append(result, footer), "\n")
 }

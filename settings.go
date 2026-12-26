@@ -783,7 +783,11 @@ func card(title string, rows []string, hint string, inner, h int) string {
 	var b strings.Builder
 	b.WriteString(paint(accent, top) + "\n")
 	for _, r := range rows {
-		b.WriteString(paint(muted, "│") + cell(r, inner, "37") + paint(muted, "│") + "\n")
+		style := "37"
+		if strings.HasPrefix(r, "▸ ") {
+			style = "1;97;44"
+		}
+		b.WriteString(paint(muted, "│") + cell(r, inner, style) + paint(muted, "│") + "\n")
 	}
 	if hint != "" {
 		// The key list is the one thing that must never be cut off.
