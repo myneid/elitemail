@@ -32,7 +32,7 @@ func TestReplyAllAndSend(t *testing.T) {
 	s := &screen{ctx: context.Background(), w: 80, h: 16, model: model{live: true, writable: true, reading: true, replyID: m.ID, mail: []message{m, newer}}}
 	box := s.use("mock", "ME@example.org")
 	calls := 0
-	box.g.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+	box.client().Transport = fake(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.Method != "POST" || r.URL.Path != "/gmail/v1/users/me/messages/send" || r.Header.Get("Authorization") != "Bearer mock" {
 			t.Fatal("send request")

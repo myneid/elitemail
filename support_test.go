@@ -18,6 +18,17 @@ func (s *screen) use(token, email string) *mailbox {
 	return b
 }
 
+// client exposes the HTTP client behind the provider interface, so tests
+// can still point one account at a round-tripper.
+func (b *mailbox) client() *http.Client {
+	g, ok := b.g.(gmail)
+	if !ok || g.client == nil {
+		g = newGmail("mock")
+		b.g = g
+	}
+	return g.client
+}
+
 // marking reports whether a mark-read is in flight for the first account.
 func (s *screen) marking(id string) bool {
 	return s.readingIDs[readKey(s.boxes[0].email, 0, id)]
@@ -42,9 +53,6 @@ func (m model) sidebarY(kind, index int) int {
 func (s *screen) mock(rt http.RoundTripper) {
 	for _, b := range s.boxes {
 		b.write = true
-		if b.g.client == nil {
-			b.g = newGmail("mock")
-		}
-		b.g.client.Transport = rt
+		b.client().Transport = rt
 	}
 }

@@ -110,7 +110,7 @@ func twoAccounts(t *testing.T, rt func(string) http.RoundTripper) *screen {
 	var boxes []*mailbox
 	for _, email := range []string{"first@example.org", "second@example.org"} {
 		b := &mailbox{email: email, g: newGmail("tok-" + email), write: true, signature: "Sent from " + email}
-		b.g.client.Transport = rt(email)
+		b.client().Transport = rt(email)
 		boxes = append(boxes, b)
 	}
 	labelAccounts(boxes)

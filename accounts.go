@@ -17,7 +17,8 @@ import (
 // archive or a mark-read always travels back to the account it came from.
 type mailbox struct {
 	email, label string
-	g            gmail
+	// g is how this account talks to its server: Gmail today, IMAP next.
+	g provider
 	// write is true when this account consented to the gmail.modify scope.
 	write bool
 	// nameOverride and sigOverride come from the account settings and win

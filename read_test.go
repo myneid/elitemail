@@ -30,7 +30,7 @@ func TestReadSelection(t *testing.T) {
 		s := &screen{w: 110, h: 25, ctx: context.Background(), model: model{live: true, writable: true, mail: []message{{ID: "one", Unread: true}, {ID: "two", Unread: true}}}}
 		box := s.use("fake", "me@example.org")
 		box.pages = map[int]folderPage{2: {mail: []message{s.mail[1]}, busy: true}}
-		box.g.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
+		box.client().Transport = fake(func(r *http.Request) (*http.Response, error) {
 			b, _ := io.ReadAll(r.Body)
 			if r.Method != "POST" || r.URL.Path != "/gmail/v1/users/me/messages/two/modify" || string(b) != `{"removeLabelIds":["UNREAD"]}` {
 				t.Fatal("wrong action")
