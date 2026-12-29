@@ -36,7 +36,7 @@ var palette = func() map[string]lip.Style {
 		"brand": tone(paper, iris, true), "bar": tone(ink, chrome, false), "scope": tone(iris, chrome, true),
 		"side": tone("#C5CEE6", rail, false), "sideHead": tone(iris, rail, true), "sideOn": tone(mint, "#213D46", true),
 		"starSide": tone(honey, rail, false), "unreadSide": tone(mint, rail, false), "trashSide": tone(coral, rail, false), "settings": tone(sky, rail, false),
-		"list": tone(ink, listBG, false), "listHead": tone(sky, listBG, true), "summary": tone(soft, listBG, false),
+		"listBold": tone(ink, listBG, true), "list": tone(ink, listBG, false), "listHead": tone(sky, listBG, true), "summary": tone(soft, listBG, false),
 		"unread": tone(mint, listBG, true), "unreadOn": tone(mint, focus, true),
 		"star": tone(honey, listBG, true), "starOn": tone(honey, focus, true),
 		"tag": tone(iris, listBG, false), "tagOn": tone("#E1CBFF", focus, true),

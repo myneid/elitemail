@@ -46,6 +46,21 @@ when filtering loaded mail.
 Unread badges count loaded conversations, not individual replies. Archive and
 Trash target the whole thread when you select a list row. Select an individual reply with a click or [ / ] to act on just that message. Click the list row again to return to thread mode. Try “Review notes” in the offline demo.
 
+## Inbox and local search
+
+At 34 or more rows, the list groups messages by local calendar day or week.
+Lists at least 36 columns wide also show snippets at that height. Press
+**D** to toggle compact rows without badges or snippets. Press **Z** to
+fold or expand quoted lines starting with > in the plain-text reader.
+
+Press / and type a query such as `from:nina account:work has:attachment`
+or `subject:invoice is:unread after:2026-12-01`. Filters take one word each;
+`is:starred` also works. The date includes the specified local day. All
+terms must match the same reply. Search only covers loaded messages in
+the current view. Attachment names come from available MIME metadata;
+IMAP previews can stop before later attachments. No files are downloaded
+on demand by this feature.
+
 ## Keys
 
 - 1–4 or Tab: Primary, Social, Updates, Forums
