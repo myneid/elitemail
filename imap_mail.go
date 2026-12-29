@@ -137,6 +137,7 @@ func parseIMAP(raw []byte, account, box string, epoch uint32, item *imapclient.F
 	l := letter{ID: id, ThreadID: id}
 	r, _ := msgmail.CreateReader(bytes.NewReader(raw))
 	var plain, html string
+	var files []mailFile
 	if r != nil {
 		defer r.Close()
 		for h := r.Header.Fields(); h.Next(); {
@@ -150,6 +151,13 @@ func parseIMAP(raw []byte, account, box string, epoch uint32, item *imapclient.F
 			part, err := r.NextPart()
 			if part == nil {
 				break
+			}
+			if h, ok := part.Header.(*msgmail.AttachmentHeader); ok {
+				name, _ := h.Filename()
+				if name == "" {
+					name = "Attachment"
+				}
+				files = append(files, mailFile{Name: name})
 			}
 			if h, ok := part.Header.(*msgmail.InlineHeader); ok {
 				kind, _, _ := h.ContentType()
@@ -168,6 +176,7 @@ func parseIMAP(raw []byte, account, box string, epoch uint32, item *imapclient.F
 		}
 	}
 	m := l.parse(0, account)
+	m.Files = files
 	m.HTML = html
 	m.Body = plain
 	if plain == "" {

@@ -49,9 +49,6 @@ func (g gmail) threadPage(ctx context.Context, args url.Values, tab int, account
 	}
 	return p
 }
-func (m message) matches(q string) bool {
-	return q == "" || strings.Contains(strings.ToLower(m.Subject+" "+m.From+" "+m.Body), q)
-}
 func (m model) visible() []message {
 	src := m.inboxMail()
 	if m.live && m.folder > 0 {
@@ -206,5 +203,12 @@ func (m model) replyHeader(v message, i int) (string, string) {
 	if i == m.replyIndex(v) {
 		marker, style = "▾", "1;97;44"
 	}
-	return fmt.Sprintf("%s %d/%d  %s  ·  %s", marker, i+1, len(v.Members), r.From, r.summary()), style
+	name := r.From
+	if r.Sent {
+		name = "me"
+		if style == "90" {
+			style = "readerTag"
+		}
+	}
+	return marker + " " + name + " · " + r.summary(), style
 }

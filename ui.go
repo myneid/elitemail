@@ -5,14 +5,16 @@ import (
 	"github.com/rivo/uniseg"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 )
 
 type model struct {
-	replyID      string
-	imageShowing bool
-	showHeaders  bool
-	writable     bool
+	compact, foldQuotes bool
+	replyID             string
+	imageShowing        bool
+	showHeaders         bool
+	writable            bool
 	folderState
 	boxes                         []*mailbox
 	box                           int
@@ -33,12 +35,13 @@ const demoWork = "work@example.com"
 
 func demo() model {
 	const mine, work = demoPrimary, demoWork
+	now := time.Now()
 	boxes := []*mailbox{{email: mine}, {email: work}}
 	labelAccounts(boxes)
 	return model{boxes: boxes, mail: []message{
-		{From: "Maya Chen", Subject: "Postcards from the coast", Body: "Hey,\n\nHere’s the sunset palette for the new cover. What do you think?\n\n  Clay     #E87964\n  Apricot  #FFCB86\n  Lagoon   #154A61\n\nMaya", Tab: 0, Unread: true, Star: true, Inbox: true, Account: mine,
+		{threadMeta: threadMeta{Timestamp: now.UnixMilli(), replyHeaders: replyHeaders{To: mine}}, Files: []mailFile{{"palette.png", 187432}}, From: "Maya Chen", Subject: "Postcards from the coast", Body: "Hey,\n\nHere’s the sunset palette for the new cover. What do you think?\n\n  Clay     #E87964\n  Apricot  #FFCB86\n  Lagoon   #154A61\n\nMaya", Tab: 0, Unread: true, Star: true, Inbox: true, Account: mine,
 			HTML: `<div style="padding:20px;background:#13304a;color:white;border-radius:14px"><b>STUDIO / 01</b><h1>Postcards from the coast</h1><div style="height:56px;background:linear-gradient(135deg,#e57766,#ffce83)"></div></div><p>Here’s the <a href="https://example.org/palette">sunset palette</a> for the new cover.</p>`},
-		{From: "Lou Martin", Subject: "Saturday on the trail", Body: "Meet at the north trailhead at 7? I’ll bring the coffee.", Tab: 0, Unread: true, Inbox: true, Account: mine},
+		{threadMeta: threadMeta{Timestamp: now.AddDate(0, 0, -1).UnixMilli()}, From: "Lou Martin", Subject: "Saturday on the trail", Body: "Meet at the north trailhead at 7? I’ll bring the coffee.", Tab: 0, Unread: true, Inbox: true, Account: mine},
 		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 1}, ID: "review1", From: "Nina Park", Subject: "Review notes · December", Body: "Could we shorten the intro?", Inbox: true, Account: work},
 		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 2, Sent: true}, ID: "review2", From: "Me", Subject: "Re: Review notes · December", Body: "I cut the first paragraph. Better?", Account: work},
 		{threadMeta: threadMeta{ThreadID: "review", Timestamp: 3}, ID: "review3", From: "Nina Park", Subject: "Re: Review notes · December", Body: "The shorter intro works. Let’s use it.", Inbox: true, Account: work},
@@ -89,6 +92,11 @@ func (m *model) key(k rune) bool {
 		m.search = true
 		m.query = ""
 		m.reset()
+	case 'D':
+		m.compact = !m.compact
+	case 'Z':
+		m.foldQuotes = !m.foldQuotes
+		m.scroll = 0
 	case 'b':
 		m.hidden = !m.hidden
 	case 'f':
@@ -196,6 +204,9 @@ func (m *model) view(w, h int) string {
 	if right > 0 && len(a) > 0 && !m.imageShowing {
 		v := m.focused(a[m.pos])
 		body := v.Body
+		if m.foldQuotes {
+			body = foldHistory(body)
+		}
 		if m.showHeaders {
 			var headers strings.Builder
 			for _, h := range v.Headers {
@@ -286,7 +297,9 @@ func (m *model) view(w, h int) string {
 	if len(m.boxes) < 2 || w < 60 {
 		header = ""
 	}
-	if m.writable && buttonStart(w) == 2 {
+	if m.search {
+		out.WriteString(queryBar("/ "+m.query+"▏", w) + "\r\n")
+	} else if m.writable && buttonStart(w) == 2 {
 		out.WriteString(tagged("  "+title, header, w, "bar", "scope") + "\r\n")
 	} else {
 		out.WriteString(cell(" ◆ EliteMail", 14, "brand") + tagged("  "+title, header, w-14, "bar", "scope") + "\r\n")
@@ -310,7 +323,7 @@ func (m *model) view(w, h int) string {
 		out.WriteString(cell(fmt.Sprintf(" %d %s %s", i+1, t, badge), w*(i+1)/4-w*i/4, style))
 	}
 	rows := m.sidebar()
-	start := max(0, m.pos-max(1, (h-4)/2)+1)
+	layout := m.inboxLines(a, mid, h)
 	for y := 0; y < h-3; y++ {
 		out.WriteString("\r\n")
 		if left > 0 {
@@ -322,23 +335,18 @@ func (m *model) view(w, h int) string {
 			out.WriteString(cell(s, left-1, style) + cell("│", 1, "rule"))
 		}
 		if mid > 0 {
-			s, style, tag := "", "list", ""
+			s, style := "", "list"
 			var row string
-			i := start + (y-1)/2
 			if y == 0 {
 				s = fmt.Sprintf(" %s · %d", m.spec(m.folder).name, len(a))
 				style = "listHead"
-			} else if i < len(a) {
-				v := a[i]
-				if y%2 == 1 {
-					row = senderRow(v, mid-1, i == m.pos)
+			} else if y <= len(layout) {
+				l := layout[y-1]
+				if l.index < 0 {
+					s = " ─ " + l.heading
+					style = "listHead"
 				} else {
-					s = "   " + v.Subject
-					style = "summary"
-					tag = m.accountTag(v)
-					if i == m.pos {
-						style = "97;44"
-					}
+					row = m.inboxRow(a[l.index], l, mid-1)
 				}
 			} else if y == 1 {
 				s = " No messages"
@@ -355,11 +363,7 @@ func (m *model) view(w, h int) string {
 				}
 			}
 			if row == "" {
-				tagStyle := "tag"
-				if y > 0 && i == m.pos {
-					tagStyle = "tagOn"
-				}
-				row = tagged(s, tag, mid-1, style, tagStyle)
+				row = cell(s, mid-1, style)
 			}
 			out.WriteString(row + cell("│", 1, "rule"))
 		}
@@ -372,26 +376,42 @@ func (m *model) view(w, h int) string {
 				switch {
 				case y > 0 && y <= strip:
 					s, style = m.replyHeader(thread, first+y-1)
+					tag = thread.Members[first+y-1].shortDate()
 				case y == 0:
-					s = v.Subject
+					s = "Subject  " + v.Subject
+					if strip > 0 {
+						s = fmt.Sprintf("%d/%d  %s", m.replyIndex(thread)+1, len(thread.Members), v.Subject)
+						if right >= 70 {
+							s += " · " + thread.participants()
+						}
+					}
 					style = "subject"
 					if len(m.boxes) > 1 && v.Account != "" {
 						tag = m.accountName(v.Account)
 					}
 				case y == strip+1:
-					s = v.From
-					if v.Date != "" {
-						s += "  ·  " + v.Date
+					s = "From     " + v.From
+					tag = v.Date
+					if right < 54 {
+						tag = v.shortDate()
 					}
 					style = "sender"
 				case y == strip+2:
-					if strip > 0 {
-						s = "[ older   ] newer  ·  click a reply"
-						style = accent
-					} else {
+					s = "To       " + v.To
+					if v.To == "" {
 						s = strings.Repeat("─", right-3)
-						style = muted
+						if strip > 0 {
+							s = "[ older   ] newer  ·  click a reply"
+						}
 					}
+					if label := v.fileLabel(); label != "" {
+						if v.To == "" || right < 55 {
+							s = label
+						} else {
+							s += "  " + label
+						}
+					}
+					style = muted
 				default:
 					i := m.scroll + y - 3 - strip
 					if i >= 0 && i < len(lines) {
@@ -410,9 +430,9 @@ func (m *model) view(w, h int) string {
 			out.WriteString(tagged(prefix+s, tag, right, style, "readerTag"))
 		}
 	}
-	hint := " j/k mail  Enter read  / search  0 inbox  1–4 tabs  t tags  w wide  b sidebar  f folders  q quit"
+	hint := " j/k mail  Enter read  / search  D density  0 inbox  1–4 tabs  t tags  w wide  b sidebar  f folders  q quit"
 	if m.reading {
-		hint = " j/k scroll  Esc back  q quit"
+		hint = " j/k scroll  Z quotes  [/] replies  Esc back  q quit"
 	} else if m.search {
 		hint = " Enter apply  Esc clear"
 	}
@@ -428,6 +448,19 @@ func (m *model) view(w, h int) string {
 	if m.live && !m.search && !m.showHeaders {
 		hint = " , settings " + hint
 	}
-	out.WriteString("\r\n" + shortcutBar(hint, w))
+	status := ""
+	if m.live && w >= 80 {
+		status = "Loaded"
+		if m.anyPending() {
+			status = "Syncing…"
+		} else if m.anyError() {
+			status = "Sync failed"
+		} else if m.cached {
+			status = "Cached"
+		}
+		status = " " + status + " "
+	}
+	n := uniseg.StringWidth(status)
+	out.WriteString("\r\n" + shortcutBar(hint, w-n) + cell(status, n, "scope"))
 	return out.String()
 }

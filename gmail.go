@@ -18,6 +18,7 @@ var tabs = []string{"Primary", "Social", "Updates", "Forums"}
 
 type message struct {
 	threadMeta
+	Files                 []mailFile
 	From, Subject, Body   string
 	Tab                   int
 	Unread, Star          bool
@@ -36,8 +37,11 @@ func (m message) key() string { return strings.ToLower(m.Account) + "\x00" + m.T
 type part struct {
 	MimeType, Filename string
 	Headers            []struct{ Name, Value string }
-	Body               struct{ Data string }
-	Parts              []part
+	Body               struct {
+		Data string
+		Size int64
+	}
+	Parts []part
 }
 
 func (p part) text() string { return p.bodyFor("text/plain") }
@@ -69,6 +73,7 @@ type letter struct {
 
 func (l letter) parse(tab int, account string) message {
 	m := message{ID: l.ID, Tab: tab, Account: account, From: "Unknown", Subject: "(no subject)", Body: l.Payload.text(), HTML: l.Payload.bodyFor("text/html")}
+	l.Payload.collectFiles(&m.Files)
 	m.Headers = l.Payload.Headers
 	m.ThreadID = l.ThreadID
 	m.Timestamp = parseStamp(l.InternalDate)

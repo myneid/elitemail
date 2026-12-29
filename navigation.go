@@ -57,8 +57,11 @@ func (m *model) click(x, y, w, h int) (selected bool) {
 		if y < 3 {
 			return
 		}
-		i := max(0, m.pos-max(1, (h-4)/2)+1) + (y-3)/2
-		if i < len(m.visible()) {
+		lines := m.inboxLines(m.visible(), mid, h)
+		if y-3 >= len(lines) {
+			return
+		}
+		if i := lines[y-3].index; i >= 0 {
 			m.replyID = ""
 			m.pos = i
 			m.scroll = 0
