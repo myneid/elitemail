@@ -12,7 +12,7 @@ func TestPrimaryPages(t *testing.T) {
 	g := newGmail("test")
 	g.client.Transport = fake(func(r *http.Request) (*http.Response, error) {
 		q := r.URL.Query()
-		if r.Method != "GET" || q.Get("q") != "in:inbox category:primary is:unread" {
+		if !strings.Contains(q.Get("fields"), "resultSizeEstimate") || r.Method != "GET" || q.Get("q") != "in:inbox category:primary is:unread" {
 			t.Fatal(r.URL)
 		}
 		body := `{"messages":[{"id":"a"}],"nextPageToken":"next","resultSizeEstimate":55}`
