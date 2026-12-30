@@ -9,6 +9,8 @@ import (
 )
 
 type screen struct {
+	countSent     bool
+	lastCount     int
 	recentReads   map[string]map[string]bool
 	readingIDs    map[string]bool
 	generation    int
@@ -84,6 +86,8 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	pos, reply, reading, search := s.pos, s.replyID, s.reading, s.search
 	forward := false
 	switch x := msg.(type) {
+	case primaryResult:
+		return s, s.finishPrimary(x)
 	case refreshDue:
 		return s, tea.Batch(refreshTimer(), s.autoRefresh())
 	case checkDue:

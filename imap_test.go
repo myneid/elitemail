@@ -63,7 +63,7 @@ func TestIMAPLocalTLS(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if after := p.changes(ctx, before.cursor, false); !after.arrived {
+	if after := p.changes(ctx, before.cursor, false); !after.arrived || after.primary == nil || after.primary.err != nil || after.primary.n != 26 {
 		t.Fatal(after)
 	}
 	page := p.category(ctx, 0, "", p.Email)

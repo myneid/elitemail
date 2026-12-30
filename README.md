@@ -229,3 +229,13 @@ Separate addresses with commas. Esc cancels; confirm with y to discard edits.
 Drafts live in memory only and are lost on exit. In writable sessions,
 Ctrl+S reviews the outgoing message, arrows scroll, Esc returns to editing,
 and **y** confirms sending. Changing the reply subject starts a new thread.
+
+### Primary unread count
+Live sessions send a silent OSC 7501 extension on the first complete total,
+on changes, and with zero on normal exit:
+`state=count:id=elitemail-primary:app=EliteMail:count=12`.
+The total counts messages, not threads, across all open accounts: Gmail
+`in:inbox category:primary is:unread` and IMAP INBOX UNSEEN. Counts follow
+mail polls, not the visible page. Failed checks retain the last displayed
+total. Ordinary arrival alerts are unchanged. Start a compatible StageManager
+listener in the trusted mail pane before launching EliteMail.
