@@ -135,6 +135,8 @@ func (p imapProvider) labels(ctx context.Context, account string) labelsResult {
 func (p imapProvider) changes(ctx context.Context, cursor string, previews bool) mailCheck {
 	var result mailCheck
 	result.err = p.session(ctx, func(c *imapclient.Client) error {
+		n, statusErr := unseen(c)
+		result.primary = &primaryResult{n: n, err: statusErr}
 		d, err := examine(c, "INBOX")
 		if err != nil {
 			return err

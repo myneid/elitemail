@@ -127,6 +127,9 @@ func run() error {
 	if *kitty {
 		options = append(options, tea.WithImageProtocol(tea.ImageProtocolKitty))
 	}
+	if app.live {
+		defer fmt.Print(primaryPacket(os.Getenv("TMUX") != "", 0))
+	}
 	_, err := tea.NewProgram(app, options...).Run()
 	return err
 }

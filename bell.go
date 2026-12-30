@@ -22,17 +22,19 @@ func mailBell(tmux bool, preview string) string {
 	if preview == "" {
 		preview = "New mail"
 	}
-	wrap := func(s string) string {
-		seq := "\x1b]7501;" + s + "\x1b\\"
-		if tmux {
-			return "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\"
-		}
-		return seq
+	return osc7501(tmux, "state=done:id=elitemail:app=EliteMail:msg="+base64.StdEncoding.EncodeToString([]byte(preview))) + osc7501(tmux, "state=clear:id=elitemail")
+}
+
+func osc7501(tmux bool, s string) string {
+	seq := "\x1b]7501;" + s + "\x1b\\"
+	if tmux {
+		return "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\"
 	}
-	return wrap("state=done:id=elitemail:app=EliteMail:msg="+base64.StdEncoding.EncodeToString([]byte(preview))) + wrap("state=clear:id=elitemail")
+	return seq
 }
 
 type mailCheck struct {
+	primary *primaryResult
 	account string
 	preview string
 	cursor  string
@@ -106,8 +108,20 @@ func (s *screen) checkMail(account, cursor string) tea.Cmd {
 	}
 }
 func (s *screen) afterCheck(x mailCheck) tea.Cmd {
+	var count tea.Cmd
 	if box := s.inbox(x.account); box != nil {
-		box.cursor = x.cursor
+		if x.err != nil {
+			box.countReady = false
+			x.cursor = box.cursor
+		} else {
+			box.cursor = x.cursor
+			if x.primary != nil {
+				x.primary.box = box
+				count = s.finishPrimary(*x.primary)
+			} else {
+				count = s.countPrimary(box)
+			}
+		}
 	}
 	delay := 30 * time.Second
 	if x.err != nil {
@@ -116,14 +130,14 @@ func (s *screen) afterCheck(x mailCheck) tea.Cmd {
 	account, cursor := x.account, x.cursor
 	next := tea.Tick(delay, func(time.Time) tea.Msg { return checkDue{account, cursor} })
 	if !x.arrived || x.err != nil {
-		return next
+		return tea.Batch(next, count)
 	}
 	preview := x.preview
 	// Say which mailbox rang when more than one account is signed in.
 	if len(s.boxes) > 1 && preview != "" {
 		preview = s.accountName(x.account) + ": " + preview
 	}
-	return tea.Batch(next, tea.Raw(mailBell(os.Getenv("TMUX") != "", preview)), s.autoRefresh())
+	return tea.Batch(next, count, tea.Raw(mailBell(os.Getenv("TMUX") != "", preview)), s.autoRefresh())
 }
 
 // Strip terminal controls, bidi overrides and line breaks before base64 encoding.

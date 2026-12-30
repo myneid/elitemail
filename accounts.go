@@ -23,18 +23,21 @@ type mailbox struct {
 	write bool
 	// nameOverride and sigOverride come from the account settings and win
 	// over the address-derived label and the signature Gmail reports.
-	nameOverride string
-	sigOverride  string
-	signature    string
-	sigFailed    bool
-	store        *snapshot
-	custom       []folderSpec
-	labelError   bool
-	cursor       string
-	tokens       [4]string
-	pending      [4]bool
-	errors       [4]error
-	pages        map[int]folderPage
+	nameOverride         string
+	sigOverride          string
+	signature            string
+	sigFailed            bool
+	store                *snapshot
+	custom               []folderSpec
+	labelError           bool
+	cursor               string
+	countCursor          string
+	counting, countReady bool
+	unreadPrimary        int
+	tokens               [4]string
+	pending              [4]bool
+	errors               [4]error
+	pages                map[int]folderPage
 }
 
 func (b *mailbox) page(i int) folderPage {
