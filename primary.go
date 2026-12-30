@@ -22,7 +22,7 @@ type primaryCounter interface {
 }
 
 func (g gmail) primaryUnread(ctx context.Context) (int, error) {
-	q := url.Values{"q": {"in:inbox category:primary is:unread"}, "maxResults": {"500"}, "fields": {"nextPageToken,messages(id)"}}
+	q := url.Values{"q": {"in:inbox category:primary is:unread"}, "maxResults": {"500"}, "fields": {"resultSizeEstimate,nextPageToken,messages(id)"}}
 	total := 0
 	for {
 		var page struct {
