@@ -93,13 +93,26 @@ func (s *screen) finishPrimary(r primaryResult) tea.Cmd {
 
 const primaryResendInterval = time.Minute
 
-func (s *screen) publishPrimary() tea.Cmd {
+func completePrimary(boxes []*mailbox) (int, bool) {
 	total := 0
-	for _, b := range s.boxes {
-		if !b.countReady || b.counting {
-			return nil
+	for _, b := range boxes {
+		if !b.countReady {
+			return 0, false
 		}
 		total += b.unreadPrimary
+	}
+	return total, len(boxes) > 0
+}
+
+func (s *screen) publishPrimary() tea.Cmd {
+	for _, b := range s.boxes {
+		if b.counting {
+			return nil
+		}
+	}
+	total, ok := completePrimary(s.boxes)
+	if !ok {
+		return nil
 	}
 	// OSC has no acknowledgement. Repeat complete totals after a lost tmux write.
 	now := time.Now()

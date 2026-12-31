@@ -68,3 +68,20 @@ func TestPrimaryResend(t *testing.T) {
 		}
 	}
 }
+
+func TestPrimaryTabUsesScopedLiveTotal(t *testing.T) {
+	a, b := &mailbox{email: "a@example.org", countReady: true}, &mailbox{email: "b@example.org", countReady: true, unreadPrimary: 4}
+	m := model{live: true, boxes: []*mailbox{a, b}, mail: []message{{Account: a.email, Unread: true}, {Account: b.email, Tab: 1, Unread: true}}}
+	if got := m.unreadCounts(); got != [4]int{4, 1, 0, 0} {
+		t.Fatal(got)
+	}
+	m.box = 1
+	if got := m.unreadCounts()[0]; got != 0 {
+		t.Fatal("stale cached count", got)
+	}
+	m.box = allAccounts
+	b.countReady = false
+	if got := m.unreadCounts()[0]; got != 1 {
+		t.Fatal("expected cached fallback", got)
+	}
+}

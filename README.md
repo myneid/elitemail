@@ -244,7 +244,9 @@ missed badges without extra mail requests or arrival alerts:
 The total counts messages, not threads, across all open accounts: Gmail
 `in:inbox category:primary is:unread` and IMAP INBOX UNSEEN. Counts follow
 mail polls, not the visible page. Failed checks retain the last displayed
-total. Ordinary arrival alerts are unchanged. Start a compatible StageManager
+total. The Primary tab uses the same live message count for the selected
+accounts, falling back to loaded threads until a complete count is ready.
+Ordinary arrival alerts are unchanged. Start a compatible StageManager
 listener in the trusted mail pane before launching EliteMail.
 
 ### Wink mail actions

@@ -27,6 +27,7 @@ type mailbox struct {
 	nameOverride         string
 	sigOverride          string
 	signature            string
+	aliases              []string
 	sigFailed            bool
 	store                *snapshot
 	custom               []folderSpec
@@ -401,7 +402,14 @@ func prepareAccount(ctx context.Context, b *mailbox, noCache bool) error {
 		return fmt.Errorf("expected %s but signed in as %s", b.email, email)
 	}
 	b.email = email
-	sig, sigErr := b.g.signature(ctx, email)
+	var sig string
+	var sigErr error
+	if g, ok := b.g.(gmail); ok {
+		b.aliases = nil
+		sig, sigErr = g.loadIdentities(ctx, email, &b.aliases)
+	} else {
+		sig, sigErr = b.g.signature(ctx, email)
+	}
 	b.signature, b.sigFailed = sig, sigErr != nil
 	if noCache {
 		return nil
