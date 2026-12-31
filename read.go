@@ -55,6 +55,7 @@ func (s *screen) finishRead(r readResult) {
 		return
 	}
 	if box := s.inbox(r.account); box != nil {
+		box.countReady = false
 		for tab, busy := range box.pending {
 			if busy {
 				s.rememberRead(box.email, tab, r.id)

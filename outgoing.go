@@ -45,7 +45,31 @@ func addressParts(value string, seen map[string]bool) ([]string, error) {
 	return out, nil
 }
 
-func replyDraft(m message, me string, all bool) (*editor, error) {
+func (d *editor) fromAddress() string {
+	if d.alias != "" {
+		return d.alias
+	}
+	return d.account
+}
+
+// Only identities approved by the receiving provider may be used as From.
+func replyAlias(m message, me string, aliases []string) string {
+	for _, header := range []string{m.To, m.Cc} {
+		list, _ := mail.ParseAddressList(header)
+		for _, addr := range list {
+			if strings.EqualFold(addr.Address, me) {
+				return ""
+			}
+			for _, alias := range aliases {
+				if strings.EqualFold(addr.Address, alias) {
+					return alias
+				}
+			}
+		}
+	}
+	return ""
+}
+func replyDraft(m message, me string, all bool, aliases ...string) (*editor, error) {
 	if m.Draft || m.Sender == "" {
 		return nil, errors.New("Reply unavailable · refresh mail first")
 	}
@@ -54,6 +78,9 @@ func replyDraft(m message, me string, all bool) (*editor, error) {
 		target = m.Sender
 	}
 	seen := map[string]bool{strings.ToLower(me): true}
+	for _, alias := range aliases {
+		seen[strings.ToLower(alias)] = true
+	}
 	to, err := addresses(target, seen)
 	if err != nil {
 		return nil, err
@@ -91,7 +118,7 @@ func replyDraft(m message, me string, all bool) (*editor, error) {
 	if all {
 		title = "Reply All"
 	}
-	return &editor{title: title, account: me, fixedFrom: true, fields: [4]string{to, cc, subject, ""}, field: 3, thread: m.ThreadID, parent: m.MessageID, refs: m.References, original: subject}, nil
+	return &editor{title: title, account: me, alias: replyAlias(m, me, aliases), fixedFrom: true, fields: [4]string{to, cc, subject, ""}, field: 3, thread: m.ThreadID, parent: m.MessageID, refs: m.References, original: subject}, nil
 }
 
 var messageIDPattern = regexp.MustCompile(`^<[^<>\s\x00-\x1f\x7f]+>$`)

@@ -26,9 +26,10 @@ type editor struct {
 	menu      suggestions
 	alternate *[2]string
 	all       bool
-	// account is the address this message is sent from; it also selects the
-	// signature and the Gmail client used to deliver it.
+	// account selects the sending client and signature. A verified reply
+	// alias overrides only the visible and encoded From address.
 	account                               string
+	alias                                 string
 	fixedFrom                             bool
 	footer                                string
 	images                                [][]byte
@@ -93,9 +94,9 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 			return true, nil
 		}
 		var err error
-		s.draft, err = replyDraft(source, box.email, true)
+		s.draft, err = replyDraft(source, box.email, true, box.aliases...)
 		if err == nil {
-			single, e := replyDraft(source, box.email, false)
+			single, e := replyDraft(source, box.email, false, box.aliases...)
 			if e == nil && single.fields[0] != "" {
 				s.draft.all = true
 				s.draft.alternate = &[2]string{single.fields[0], single.fields[1]}
@@ -242,7 +243,7 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 			d.status = "Read only · restart with -write to send"
 			break
 		}
-		out, err := d.encode(d.account)
+		out, err := d.encode(d.fromAddress())
 		if err != nil {
 			d.status = err.Error()
 			break
@@ -342,7 +343,7 @@ func (d *editor) view(w, h int, write bool) string {
 	if w < 32 || h < 6 {
 		return cell("Resize to 32×6", w, active)
 	}
-	account := "From " + d.account
+	account := "From " + d.fromAddress()
 	if !d.fixedFrom {
 		account = "Ctrl+F from " + d.account
 	}
@@ -365,7 +366,7 @@ func (d *editor) view(w, h int, write bool) string {
 	case d.discard:
 		hint = " Discard draft? y yes · Esc back"
 	case d.review != nil:
-		title = " Review · From " + d.account
+		title = " Review · From " + d.fromAddress()
 		hint = " Send? y yes · Esc edit · ↑↓ scroll"
 	case d.sending:
 		hint = " Sending…"

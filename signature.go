@@ -7,11 +7,21 @@ import (
 )
 
 func (g gmail) signature(ctx context.Context, account string) (string, error) {
+	return g.loadIdentities(ctx, account, nil)
+}
+func (g gmail) loadIdentities(ctx context.Context, account string, aliases *[]string) (string, error) {
 	var data struct {
-		SendAs []struct{ SendAsEmail, Signature string }
+		SendAs []struct{ SendAsEmail, Signature, VerificationStatus string }
 	}
-	if err := g.request(ctx, "settings/sendAs?fields=sendAs(sendAsEmail,signature)", &data); err != nil {
+	if err := g.request(ctx, "settings/sendAs?fields=sendAs(sendAsEmail,signature,verificationStatus)", &data); err != nil {
 		return "", err
+	}
+	if aliases != nil {
+		for _, a := range data.SendAs {
+			if a.VerificationStatus == "accepted" && !strings.EqualFold(a.SendAsEmail, account) {
+				*aliases = append(*aliases, a.SendAsEmail)
+			}
+		}
 	}
 	for _, a := range data.SendAs {
 		if strings.EqualFold(a.SendAsEmail, account) && account != "" {

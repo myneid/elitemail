@@ -548,6 +548,7 @@ func (s *screen) attachAccount(box *mailbox, rec accountRecord) string {
 		existing.g = box.g
 		existing.write = box.write
 		existing.signature, existing.sigFailed = box.signature, box.sigFailed
+		existing.aliases = box.aliases
 		existing.applySettings(rec)
 		if box.store != nil {
 			existing.store = box.store

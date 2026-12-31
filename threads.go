@@ -173,6 +173,13 @@ func (m model) unreadCounts() [4]int {
 		}
 		counts[v.Tab]++
 	}
+	// A cached thread can include messages outside Primary. Prefer the
+	// same complete message total sent to the sidebar, scoped to this view.
+	if m.live {
+		if n, ok := completePrimary(m.active()); ok {
+			counts[0] = n
+		}
+	}
 	return counts
 }
 func parseStamp(value string) int64 { n, _ := strconv.ParseInt(value, 10, 64); return n }
