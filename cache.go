@@ -39,7 +39,7 @@ func openStore(root, account string) (*snapshot, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec("CREATE TABLE IF NOT EXISTS inbox(tab INTEGER PRIMARY KEY, data BLOB NOT NULL)"); err != nil {
+	if _, err = db.Exec("CREATE TABLE IF NOT EXISTS inbox(tab INTEGER PRIMARY KEY, data BLOB NOT NULL); CREATE TABLE IF NOT EXISTS contacts(address TEXT PRIMARY KEY COLLATE NOCASE,name TEXT NOT NULL,sent INTEGER NOT NULL,recent INTEGER NOT NULL)"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -65,6 +65,7 @@ func (s *snapshot) restore(m *model, account string) error {
 		return err
 	}
 	defer rows.Close()
+	var batches []batch
 	for rows.Next() {
 		var b batch
 		var data []byte
@@ -78,6 +79,13 @@ func (s *snapshot) restore(m *model, account string) error {
 		for i := range b.mail {
 			b.mail[i].Account = account
 		}
+		batches = append(batches, b)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// Release the single SQLite connection before updating contacts.
+	for _, b := range batches {
 		m.apply(b)
 		m.cached = true
 	}

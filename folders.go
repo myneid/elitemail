@@ -294,6 +294,9 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			old.err = x.page.err
 			b.setPage(x.index, old)
 		} else {
+			if b.learn(x.page.mail) != nil {
+				s.cacheError = true
+			}
 			if x.more {
 				x.page.mail = append(old.mail, x.page.mail...)
 			}
