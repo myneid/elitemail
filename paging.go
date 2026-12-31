@@ -54,6 +54,9 @@ func (s *screen) appendOlder(x older) {
 		return
 	}
 	box.tokens[i] = x.page.next
+	if box.learn(x.page.mail) != nil {
+		s.cacheError = true
+	}
 	seen := map[string]bool{}
 	for _, m := range s.mail {
 		if m.Tab == i && sameAccount(m.Account, x.account) {

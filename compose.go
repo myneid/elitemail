@@ -23,6 +23,7 @@ func composeHint(reading bool) string {
 }
 
 type editor struct {
+	menu      suggestions
 	alternate *[2]string
 	all       bool
 	// account is the address this message is sent from; it also selects the
@@ -116,6 +117,12 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 		}
 		s.draft = nil
 		s.feedback = "Sent"
+		if b := s.boxFor(d.account); b != nil {
+			sent := message{threadMeta: threadMeta{Sent: true, Timestamp: time.Now().UnixMilli(), replyHeaders: replyHeaders{To: d.fields[0], Cc: d.fields[1]}}}
+			if b.learn([]message{sent}) != nil {
+				s.cacheError = true
+			}
+		}
 		return true, s.prepare()
 	case tea.MouseClickMsg, tea.MouseWheelMsg:
 		return true, nil
@@ -132,6 +139,7 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 				d.receiveImage(x.Content)
 			} else {
 				d.insert(x.Content)
+				s.suggest()
 			}
 		}
 		return true, nil
@@ -179,7 +187,11 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 		return true, nil
 	}
 	d.status = ""
+	if d.menuKey(k) {
+		return true, nil
+	}
 	field := &d.fields[d.field]
+	before := *field
 	switch k {
 	case "ctrl+f":
 		// Replies stay on their own account; only new mail can switch From.
@@ -303,6 +315,9 @@ func (s *screen) composeInput(msg tea.Msg) (bool, tea.Cmd) {
 			d.insert(key.Text)
 		}
 	}
+	if before != *field || k == "ctrl+f" {
+		s.suggest()
+	}
 	return true, nil
 }
 
@@ -393,6 +408,26 @@ func (d *editor) view(w, h int, write bool) string {
 		}
 	}
 	size := h - 2
+	if n := len(d.menu.items); n > 0 {
+		hint = " ↑↓ pick  Tab/Enter use  Esc hide"
+		count := min(n, size-1)
+		first := max(0, d.menu.selected-count+1)
+		menu := make([]string, 0, count)
+		for i := first; i < first+count; i++ {
+			c := d.menu.items[i]
+			label := c.address
+			if c.name != "" {
+				label += " · " + c.name
+			}
+			style := muted
+			if i == d.menu.selected {
+				style = active
+			}
+			menu = append(menu, cell("  "+label, w, style))
+		}
+		rows = append(rows[:cursor+1], append(menu, rows[cursor+1:]...)...)
+		cursor += count
+	}
 	start := max(0, cursor-size+1)
 	if d.review != nil {
 		d.scroll = min(d.scroll, max(0, len(rows)-size))

@@ -225,7 +225,12 @@ Reply honors Reply-To. Reply All adds the other To/Cc addresses in Cc,
 excluding your signed-in address and duplicates. Check any aliases yourself.
 
 Tab / Shift+Tab moves between To, Cc, Subject and the plain-text body.
-Separate addresses with commas. Esc cancels; confirm with y to discard edits.
+In To or Cc, type part of a name or email. Use ↑/↓ to choose, Enter or Tab
+to insert, or Esc to hide suggestions. Separate addresses with commas.
+Suggestions learn from incoming senders and sent To/Cc recipients loaded
+for the From account, including successful sends. Open Sent and page back
+to learn older contacts. Names and addresses stay in the local account
+cache (memory only with -no-cache). No directory or server lookup. Esc cancels; confirm with y to discard edits.
 Drafts live in memory only and are lost on exit. In writable sessions,
 Ctrl+S reviews the outgoing message, arrows scroll, Esc returns to editing,
 and **y** confirms sending. Changing the reply subject starts a new thread.

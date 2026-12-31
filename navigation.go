@@ -106,6 +106,9 @@ func (m *model) apply(b batch) {
 	}
 	if box != nil {
 		box.tokens[b.tab] = b.next
+		if box.learn(b.mail) != nil {
+			m.cacheError = true
+		}
 	}
 	rows := make([]message, 0, len(m.mail)+len(b.mail))
 	for _, v := range m.mail {
