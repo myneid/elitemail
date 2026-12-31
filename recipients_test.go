@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
+	"net/mail"
 	"strings"
 	"testing"
 
@@ -39,7 +42,7 @@ func TestRecipientSuggestions(t *testing.T) {
 	}
 	s.composeInput(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
 	key(tea.KeyEnter)
-	if d.fields[0] != "<ALICE@example.org>" || d.field != 0 {
+	if d.fields[0] != "\"Alice Jones\" <ALICE@example.org>" || d.field != 0 {
 		t.Fatal(d.fields)
 	}
 	key(tea.KeyTab)
@@ -117,5 +120,37 @@ func TestCompleteAddressIsNotReplaced(t *testing.T) {
 	s.composeInput(tea.KeyPressMsg{Code: tea.KeyTab})
 	if s.draft.field != 1 || s.draft.fields[0] != "amy@example.org" {
 		t.Fatal(s.draft.fields)
+	}
+}
+
+func TestNamedSuggestionRoundTrip(t *testing.T) {
+	d := &editor{field: 1}
+	d.fields[0] = "first@example.org, Alice Jones <alice@example.org>"
+	d.fields[3] = "hello"
+	c := contact{name: "García, \"Ana\"", address: "ana@example.org"}
+	d.menu = suggestions{items: []contact{c}}
+	d.menuKey("tab")
+	if !strings.Contains(d.fields[1], "García") {
+		t.Fatal(d.fields)
+	}
+	out, err := d.encode("me@example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(out.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := msg.Header.AddressList("Cc")
+	if err != nil || len(cc) != 1 || cc[0].Name != c.name || cc[0].Address != c.address {
+		t.Fatal(cc, err)
+	}
+	to, err := msg.Header.AddressList("To")
+	if err != nil || len(to) != 2 || to[1].Name != "Alice Jones" {
+		t.Fatal(to, err)
 	}
 }

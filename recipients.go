@@ -187,7 +187,13 @@ func (d *editor) menuKey(k string) bool {
 		m.selected = (m.selected + 1) % n
 	case "enter", "tab":
 		v := d.fields[d.field]
-		a := (&mail.Address{Address: m.items[m.selected].address}).String()
+		c := m.items[m.selected]
+		a := (&mail.Address{Address: c.address}).String()
+		if c.name != "" {
+			// Keep Unicode readable in the editor; MIME encoding happens at send time.
+			name := strings.NewReplacer("\\", "\\\\", "\"", "\\\"").Replace(c.name)
+			a = "\"" + name + "\" " + a
+		}
 		d.fields[d.field] = v[:m.start] + a + v[m.end:]
 		d.pos = m.start + len(a)
 		d.dirty = true
