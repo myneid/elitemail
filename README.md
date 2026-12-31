@@ -232,7 +232,9 @@ and **y** confirms sending. Changing the reply subject starts a new thread.
 
 ### Primary unread count
 Live sessions send a silent OSC 7501 extension on the first complete total,
-on changes, and with zero on normal exit:
+on changes, on the first complete poll at least a minute after the last
+update, and with zero on normal exit. Repeating unchanged totals repairs
+missed badges without extra mail requests or arrival alerts:
 `state=count:id=elitemail-primary:app=EliteMail:count=12`.
 The total counts messages, not threads, across all open accounts: Gmail
 `in:inbox category:primary is:unread` and IMAP INBOX UNSEEN. Counts follow

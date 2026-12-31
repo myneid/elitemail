@@ -46,3 +46,25 @@ func TestPrimaryTotal(t *testing.T) {
 		t.Fatal("packet")
 	}
 }
+
+func TestPrimaryResend(t *testing.T) {
+	for _, n := range []int{0, 2} {
+		b := &mailbox{}
+		s := screen{}
+		s.boxes = []*mailbox{b}
+		result := primaryResult{box: b, n: n}
+		first := s.finishPrimary(result)
+		if first == nil || s.finishPrimary(result) != nil {
+			t.Fatalf("expected only initial packet for %d", n)
+		}
+		// Simulate losing the packet while the tmux socket was missing.
+		s.countSentAt = s.countSentAt.Add(-primaryResendInterval)
+		if s.finishPrimary(primaryResult{box: b, err: errors.New("offline")}) != nil || s.publishPrimary() != nil {
+			t.Fatal("republished incomplete count")
+		}
+		retry := s.finishPrimary(result)
+		if retry == nil || retry() != first() || s.publishPrimary() != nil {
+			t.Fatalf("expected one identical retry for %d", n)
+		}
+	}
+}

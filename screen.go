@@ -6,10 +6,11 @@ import (
 	"context"
 	"image"
 	"strings"
+	"time"
 )
 
 type screen struct {
-	countSent     bool
+	countSentAt   time.Time
 	lastCount     int
 	recentReads   map[string]map[string]bool
 	readingIDs    map[string]bool

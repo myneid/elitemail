@@ -91,6 +91,8 @@ func (s *screen) finishPrimary(r primaryResult) tea.Cmd {
 	return s.publishPrimary()
 }
 
+const primaryResendInterval = time.Minute
+
 func (s *screen) publishPrimary() tea.Cmd {
 	total := 0
 	for _, b := range s.boxes {
@@ -99,9 +101,11 @@ func (s *screen) publishPrimary() tea.Cmd {
 		}
 		total += b.unreadPrimary
 	}
-	if s.countSent && s.lastCount == total {
+	// OSC has no acknowledgement. Repeat complete totals after a lost tmux write.
+	now := time.Now()
+	if s.lastCount == total && !s.countSentAt.IsZero() && now.Sub(s.countSentAt) < primaryResendInterval {
 		return nil
 	}
-	s.countSent, s.lastCount = true, total
+	s.countSentAt, s.lastCount = now, total
 	return tea.Raw(primaryPacket(os.Getenv("TMUX") != "", total))
 }
