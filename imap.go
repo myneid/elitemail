@@ -4,13 +4,16 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"github.com/charmbracelet/x/term"
+	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"net"
 	"net/mail"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -150,6 +153,16 @@ func (p imapProvider) changes(ctx context.Context, cursor string, previews bool)
 			result.arrived = true
 			if previews {
 				result.preview = p.notificationText(ctx, nil)
+				if next+1 == uint32(d.UIDNext) {
+					items, e := c.Fetch(imap.UIDSetNum(imap.UID(next)), &imap.FetchOptions{UID: true, Flags: true, Envelope: true}).Collect()
+					if e == nil && len(items) == 1 && uint32(items[0].UID) == next && items[0].Envelope != nil && !slices.Contains(items[0].Flags, imap.FlagDraft) && !slices.Contains(items[0].Flags, imap.FlagDeleted) {
+						env := items[0].Envelope
+						if len(env.From) > 0 {
+							result.preview = bellField(env.From[0].Addr(), 48) + " — " + bellField(env.Subject, 108)
+							result.target = base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d:%d:INBOX", epoch, next)))
+						}
+					}
+				}
 			}
 		}
 		return nil
