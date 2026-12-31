@@ -241,3 +241,12 @@ The total counts messages, not threads, across all open accounts: Gmail
 mail polls, not the visible page. Failed checks retain the last displayed
 total. Ordinary arrival alerts are unchanged. Start a compatible StageManager
 listener in the trusted mail pane before launching EliteMail.
+
+### Wink mail actions
+A single identified arrival with previews and write access can include
+`actions=archive,delete:reply=<nonce>` in its OSC 7501 done packet. The local
+Wink client sends A (archive) or D (move to Trash) to a one-shot Unix socket
+in the private `~/.elitemail-alerts` directory. The first reply within five minutes
+targets the original account and message, never a thread or the current row.
+Keep EliteMail running. Multi-message and private alerts remain informational.
+Older terminals can ignore these fields. No keyboard input is used.

@@ -250,6 +250,9 @@ func (s *screen) fetchFolder(refresh, more bool) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if c, ok := msg.(mailChoice); ok {
+		return s, s.runChoice(c)
+	}
 	if r, ok := msg.(readResult); ok {
 		s.finishRead(r)
 		return s, nil

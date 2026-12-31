@@ -8,7 +8,6 @@ import (
 	"mime"
 	"net/mail"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -19,10 +18,13 @@ import (
 
 // Only the terminal decides how to deliver a notification.
 func mailBell(tmux bool, preview string) string {
+	return actionBell(tmux, preview, "")
+}
+func actionBell(tmux bool, preview, extra string) string {
 	if preview == "" {
 		preview = "New mail"
 	}
-	return osc7501(tmux, "state=done:id=elitemail:app=EliteMail:msg="+base64.StdEncoding.EncodeToString([]byte(preview))) + osc7501(tmux, "state=clear:id=elitemail")
+	return osc7501(tmux, "state=done:id=elitemail:app=EliteMail:msg="+base64.StdEncoding.EncodeToString([]byte(preview))+extra) + osc7501(tmux, "state=clear:id=elitemail")
 }
 
 func osc7501(tmux bool, s string) string {
@@ -34,6 +36,7 @@ func osc7501(tmux bool, s string) string {
 }
 
 type mailCheck struct {
+	target  string
 	primary *primaryResult
 	account string
 	preview string
@@ -52,6 +55,7 @@ func (g gmail) changes(ctx context.Context, cursor string, previews bool) mailCh
 	}
 	q := url.Values{"startHistoryId": {cursor}, "historyTypes": {"messageAdded"}, "labelId": {"INBOX"}, "fields": {"historyId,nextPageToken,history(messagesAdded(message(id,labelIds)))"}}
 	arrived := false
+	ambiguous := false
 	var ids []string
 	seen := map[string]bool{}
 	for {
@@ -78,6 +82,9 @@ func (g gmail) changes(ctx context.Context, cursor string, previews bool) mailCh
 				labels := added.Message.LabelIDs
 				if slices.Contains(labels, "INBOX") && !slices.Contains(labels, "DRAFT") && !slices.Contains(labels, "SENT") {
 					arrived = true
+					if !validID.MatchString(added.Message.ID) {
+						ambiguous = true
+					}
 					if id := added.Message.ID; previews && validID.MatchString(id) && !seen[id] {
 						seen[id] = true
 						ids = append(ids, id)
@@ -86,7 +93,11 @@ func (g gmail) changes(ctx context.Context, cursor string, previews bool) mailCh
 			}
 		}
 		if page.NextPageToken == "" {
-			return mailCheck{cursor: page.HistoryID, arrived: arrived, preview: g.notificationText(ctx, ids)}
+			result := mailCheck{cursor: page.HistoryID, arrived: arrived, preview: g.notificationText(ctx, ids)}
+			if !ambiguous && len(ids) == 1 && result.preview != "" {
+				result.target = ids[0]
+			}
+			return result
 		}
 		q.Set("pageToken", page.NextPageToken)
 	}
@@ -137,7 +148,7 @@ func (s *screen) afterCheck(x mailCheck) tea.Cmd {
 	if len(s.boxes) > 1 && preview != "" {
 		preview = s.accountName(x.account) + ": " + preview
 	}
-	return tea.Batch(next, count, tea.Raw(mailBell(os.Getenv("TMUX") != "", preview)), s.autoRefresh())
+	return tea.Batch(next, count, s.arrival(x, preview), s.autoRefresh())
 }
 
 // Strip terminal controls, bidi overrides and line breaks before base64 encoding.
