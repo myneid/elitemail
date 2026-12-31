@@ -19,25 +19,30 @@ import (
 type replyHeaders struct{ Sender, ReplyTo, To, Cc, MessageID, References string }
 
 func addresses(value string, seen map[string]bool) (string, error) {
+	list, err := addressParts(value, seen)
+	return strings.Join(list, ", "), err
+}
+
+func addressParts(value string, seen map[string]bool) ([]string, error) {
 	if strings.TrimSpace(value) == "" {
-		return "", nil
+		return nil, nil
 	}
 	if strings.ContainsAny(value, "\r\n\x00") {
-		return "", errors.New("invalid address")
+		return nil, errors.New("invalid address")
 	}
 	list, err := mail.ParseAddressList(value)
 	if err != nil {
-		return "", errors.New("invalid address")
+		return nil, errors.New("invalid address")
 	}
 	var out []string
 	for _, a := range list {
 		key := strings.ToLower(a.Address)
 		if !seen[key] {
-			out = append(out, (&mail.Address{Address: a.Address}).String())
+			out = append(out, a.String())
 			seen[key] = true
 		}
 	}
-	return strings.Join(out, ", "), nil
+	return out, nil
 }
 
 func replyDraft(m message, me string, all bool) (*editor, error) {
@@ -99,11 +104,11 @@ type outgoing struct {
 
 func (d editor) encode(me string) (outgoing, error) {
 	seen := map[string]bool{}
-	to, err := addresses(d.fields[0], seen)
-	if err != nil || to == "" {
+	to, err := addressParts(d.fields[0], seen)
+	if err != nil || len(to) == 0 {
 		return outgoing{}, errors.New("Check To address")
 	}
-	cc, err := addresses(d.fields[1], seen)
+	cc, err := addressParts(d.fields[1], seen)
 	if err != nil {
 		return outgoing{}, errors.New("Check Cc address")
 	}
@@ -119,12 +124,12 @@ func (d editor) encode(me string) (outgoing, error) {
 		return outgoing{}, errors.New("Empty message")
 	}
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "From: %s\r\nTo: %s\r\n", from, strings.ReplaceAll(to, ", <", ",\r\n <"))
-	if cc != "" {
-		fmt.Fprintf(&buf, "Cc: %s\r\n", strings.ReplaceAll(cc, ", <", ",\r\n <"))
+	fmt.Fprintf(&buf, "From: %s\r\nTo: %s\r\n", from, strings.Join(to, ",\r\n "))
+	if len(cc) != 0 {
+		fmt.Fprintf(&buf, "Cc: %s\r\n", strings.Join(cc, ",\r\n "))
 	}
 	fmt.Fprintf(&buf, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", subject))
-	out := outgoing{to: to, cc: cc}
+	out := outgoing{to: strings.Join(to, ", "), cc: strings.Join(cc, ", ")}
 	if subject == d.original && d.thread != "" && validID.MatchString(d.thread) && messageIDPattern.MatchString(d.parent) {
 		out.Thread = d.thread
 		fmt.Fprintf(&buf, "In-Reply-To: %s\r\nReferences:", d.parent)
