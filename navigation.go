@@ -110,6 +110,23 @@ func (m *model) apply(b batch) {
 			m.cacheError = true
 		}
 	}
+	// Follow the newest mail at the top, otherwise keep the selected thread.
+	if m.folder == 0 && m.tab == b.tab && (m.pos > 0 || m.reading || m.scroll > 0) {
+		old := m.visible()
+		if m.pos >= 0 && m.pos < len(old) {
+			anchor, scroll := old[m.pos], m.scroll
+			defer func() {
+				rows := m.visible()
+				for i, v := range rows {
+					if sameAccount(v.Account, anchor.Account) && (anchor.ThreadID != "" && anchor.ThreadID == v.ThreadID || anchor.ID != "" && anchor.ID == v.ID) {
+						m.pos, m.scroll = i, scroll
+						return
+					}
+				}
+				m.pos = min(m.pos, max(0, len(rows)-1))
+			}()
+		}
+	}
 	rows := make([]message, 0, len(m.mail)+len(b.mail))
 	for _, v := range m.mail {
 		if v.Tab != b.tab || !sameAccount(v.Account, b.account) {

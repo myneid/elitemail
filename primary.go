@@ -87,6 +87,9 @@ func (s *screen) finishPrimary(r primaryResult) tea.Cmd {
 		r.box.countReady = false
 		return nil
 	}
+	if r.n > r.box.unreadPrimary {
+		r.box.inboxDirty = true
+	}
 	r.box.countCursor, r.box.unreadPrimary, r.box.countReady = r.cursor, r.n, true
 	return s.publishPrimary()
 }

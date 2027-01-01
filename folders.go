@@ -250,6 +250,19 @@ func (s *screen) fetchFolder(refresh, more bool) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m, cmd := s.handleEvent(msg)
+	// Retry on the first safe event, including the last batch of a prior sync.
+	if s.live && s.folder == 0 && s.updates == nil && !s.reading && !s.search && s.query == "" && s.draft == nil && s.selected == 0 && !s.busyAction && s.confirmID == "" {
+		for _, b := range s.active() {
+			if b.inboxDirty {
+				return m, tea.Batch(cmd, s.sync())
+			}
+		}
+	}
+	return m, cmd
+}
+
+func (s *screen) handleEvent(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if c, ok := msg.(mailChoice); ok {
 		return s, s.runChoice(c)
 	}
