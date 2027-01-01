@@ -16,6 +16,7 @@ import (
 // paging state. Nothing here is shared between accounts: a reply, an
 // archive or a mark-read always travels back to the account it came from.
 type mailbox struct {
+	inboxDirty   bool
 	contacts     map[string]contact
 	email, label string
 	// g is how this account talks to its server: Gmail today, IMAP next.

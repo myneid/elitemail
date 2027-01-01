@@ -56,6 +56,7 @@ func (s *screen) sync() tea.Cmd {
 	}
 	s.generation++
 	for _, b := range boxes {
+		b.inboxDirty = false
 		b.pending = [4]bool{true, true, true, true}
 	}
 	s.remaining = len(tabs) * len(boxes)

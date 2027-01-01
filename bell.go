@@ -126,6 +126,9 @@ func (s *screen) afterCheck(x mailCheck) tea.Cmd {
 			x.cursor = box.cursor
 		} else {
 			box.cursor = x.cursor
+			if x.arrived {
+				box.inboxDirty = true
+			}
 			if x.primary != nil {
 				x.primary.box = box
 				count = s.finishPrimary(*x.primary)
@@ -148,7 +151,11 @@ func (s *screen) afterCheck(x mailCheck) tea.Cmd {
 	if len(s.boxes) > 1 && preview != "" {
 		preview = s.accountName(x.account) + ": " + preview
 	}
-	return tea.Batch(next, count, s.arrival(x, preview), s.autoRefresh())
+	var folder tea.Cmd
+	if s.folder != 0 {
+		folder = s.autoRefresh()
+	}
+	return tea.Batch(next, count, s.arrival(x, preview), folder)
 }
 
 // Strip terminal controls, bidi overrides and line breaks before base64 encoding.
