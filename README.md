@@ -257,3 +257,49 @@ in the private `~/.elitemail-alerts` directory. The first reply within five minu
 targets the original account and message, never a thread or the current row.
 Keep EliteMail running. Multi-message and private alerts remain informational.
 Older terminals can ignore these fields. No keyboard input is used.
+
+## Read-only assistant tools
+
+Build with `go build -o elitemail-ai .` and put the binary on PATH. Use
+the same OS user as EliteMail. Sign in and sync in the regular UI first.
+The normal binary also accepts these subcommands as its first argument.
+
+```sh
+elitemail-ai query --json list_accounts
+elitemail-ai query --json sync_status
+elitemail-ai query --json check_inbox '{"unread":true,"limit":5}'
+elitemail-ai query --json search_email '{"subject":"invoice","after":"2026-01-01"}'
+```
+
+Copy [skills/elitemail](skills/elitemail/SKILL.md) into a compatible skill
+directory (e.g. an OpenClaw workspace's skills/ or ~/.claude/skills/).
+The skill describes all eight tools. For local stdio MCP clients such as
+Claude Desktop, adapt this example to your client and restart the client:
+
+```json
+{"mcpServers":{"elitemail":{
+  "command":"/absolute/path/to/elitemail-ai",
+  "args":["mcp"],
+  "env":{"ELITEMAIL_AI_ACCOUNTS":"me@example.org"}
+}}}
+```
+
+A hosted assistant such as ChatGPT needs a compatible local runtime or
+separately secured connector. This is not an HTTP service. Don't publish
+a raw stdio bridge. The skill alone does not grant access to your Mac.
+
+- The comma-separated account allowlist defaults to all saved accounts;
+  an explicitly empty value allows none. This limits the process, not a
+  client with independent shell access. Use trusted clients only: returned
+  content may reach their model provider.
+- Reads open SQLite in read-only mode. Snapshots can be stale or partial,
+  include earlier replies, and exclude drafts, spam and trash. No HTML
+  rendering. Plain bodies may be snippets and are capped at 32,000
+  characters per message. Cache mtime includes unrelated database writes.
+- Only get_attachment can contact providers. It fails closed unless the
+  operator sets ELITEMAIL_AI_DOWNLOADS=1 at launch. This permits client-
+  initiated downloads without a second prompt; require client approval.
+  Uses existing login (may refresh tokens), Gmail GET or IMAP read-only
+  selection and BODY.PEEK. Returns base64, never writes attachments.
+  Limit: 1 MiB decoded, IMAP source message up to 4 MiB; only attachments
+  visible in cached metadata are addressable. IMAP size 0 may mean unknown.

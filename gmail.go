@@ -38,8 +38,9 @@ type part struct {
 	MimeType, Filename string
 	Headers            []struct{ Name, Value string }
 	Body               struct {
-		Data string
-		Size int64
+		Data         string
+		AttachmentID string
+		Size         int64
 	}
 	Parts []part
 }

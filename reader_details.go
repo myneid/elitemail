@@ -11,6 +11,9 @@ type mailFile struct {
 }
 
 func (p part) collectFiles(dst *[]mailFile) {
+	p.walkFiles(func(file part) { *dst = append(*dst, mailFile{file.Filename, file.Body.Size}) })
+}
+func (p part) walkFiles(visit func(part)) {
 	for _, h := range p.Headers {
 		if strings.EqualFold(h.Name, "Content-Disposition") {
 			kind, _, _ := strings.Cut(h.Value, ";")
@@ -27,11 +30,11 @@ func (p part) collectFiles(dst *[]mailFile) {
 		}
 	}
 	if p.Filename != "" {
-		*dst = append(*dst, mailFile{p.Filename, p.Body.Size})
+		visit(p)
 		return
 	}
 	for _, child := range p.Parts {
-		child.collectFiles(dst)
+		child.walkFiles(visit)
 	}
 }
 func (v message) fileLabel() string {
