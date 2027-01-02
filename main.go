@@ -20,6 +20,14 @@ func main() {
 	}
 }
 func run() error {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "mcp":
+			return serveMail(os.Stdin, os.Stdout)
+		case "query":
+			return queryCLI(os.Args[2:])
+		}
+	}
 	saved := flag.Bool("saved", false, "open saved IMAP and Gmail accounts")
 	incoming := flag.String("add-imap", "", "register an IMAP email address")
 	ih := flag.String("imap-host", "", "IMAP server hostname (TLS port 993)")
