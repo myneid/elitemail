@@ -14,6 +14,8 @@ import (
 
 type actionState struct {
 	confirmThread               bool
+	confirmAccount              string
+	pendingActions              map[string][]actionResult
 	confirmID, feedback         string
 	busyAction, deferredRefresh bool
 }
@@ -154,7 +156,7 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 		if s.pos < len(a) {
 			target, whole = s.actionTarget(a[s.pos])
 		}
-		if k != "y" || target.ID != id || whole != s.confirmThread || !s.live || !s.writable {
+		if k != "y" || !strings.EqualFold(target.Account, s.confirmAccount) || target.ID != id || whole != s.confirmThread || !s.live || !s.writable {
 			s.feedback = "Cancelled"
 			return true, s.resumeRefresh()
 		}
@@ -164,18 +166,6 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 		}
 		if !s.live || !s.writable {
 			s.feedback = "Read only · restart with -write"
-			return true, nil
-		}
-		if s.anyPending() {
-			s.feedback = "Loading mail · try again"
-			return true, nil
-		}
-		if s.updates != nil {
-			s.feedback = "Syncing · try again when finished"
-			return true, nil
-		}
-		if s.anyBusy() {
-			s.feedback = "Loading mail · try again"
 			return true, nil
 		}
 	}
@@ -194,6 +184,7 @@ func (s *screen) actionInput(msg tea.Msg) (bool, tea.Cmd) {
 	}
 	if k == "d" {
 		s.confirmID = m.ID
+		s.confirmAccount = m.Account
 		s.confirmThread = whole
 		s.feedback = "Trash " + scope + "? y yes · Esc cancel  " + m.Subject
 		return true, nil
@@ -236,32 +227,15 @@ func (s *screen) applyAction(r actionResult) {
 			s.feedback = "Thread moved to Trash"
 		}
 	}
-	var changed [4]bool
-	affected := map[string]bool{}
-	for i := range s.mail {
-		v := &s.mail[i]
-		if r.matches(*v) {
-			changed[v.Tab] = true
-			v.Inbox = false
-			if v.ThreadID != "" {
-				affected[v.key()] = true
+	if box := s.inbox(r.account); box != nil {
+		for tab, busy := range box.pending {
+			if busy {
+				s.rememberAction(tab, r)
 			}
 		}
 	}
-	for _, v := range s.mail {
-		if v.Inbox {
-			delete(affected, v.key())
-		}
-	}
-	keep := s.mail[:0]
-	for _, v := range s.mail {
-		if affected[v.key()] || r.matches(v) && (r.trash || v.ThreadID == "") {
-			changed[v.Tab] = true
-			continue
-		}
-		keep = append(keep, v)
-	}
-	s.mail = keep
+	var changed [4]bool
+	s.mail, changed = r.filterInbox(s.mail)
 	if r.trash {
 		s.replyID = ""
 	}
@@ -271,21 +245,17 @@ func (s *screen) applyAction(r actionResult) {
 			continue
 		}
 		for idx, p := range b.pages {
-			if r.trash && s.spec(idx).q == "in:trash" {
-				delete(b.pages, idx)
+			q := s.spec(idx).q
+			if p.busy {
+				s.rememberAction(-idx, r)
+			}
+			if r.trash && q == "in:trash" {
+				if !p.busy {
+					delete(b.pages, idx)
+				}
 				continue
 			}
-			rows := p.mail[:0]
-			for _, m := range p.mail {
-				if r.matches(m) {
-					if r.trash || r.thread && s.spec(idx).q == "in:inbox" {
-						continue
-					}
-					m.Inbox = false
-				}
-				rows = append(rows, m)
-			}
-			p.mail = rows
+			p.mail = r.filterFolder(p.mail, q)
 			b.pages[idx] = p
 		}
 	}
@@ -324,4 +294,67 @@ func (s *screen) saveTabs(account string, changed [4]bool) {
 			s.cacheError = true
 		}
 	}
+}
+
+func (r actionResult) filterInbox(rows []message) ([]message, [4]bool) {
+	var changed [4]bool
+	affected := map[string]bool{}
+	for i := range rows {
+		v := &rows[i]
+		if r.matches(*v) {
+			changed[v.Tab] = true
+			v.Inbox = false
+			if v.ThreadID != "" {
+				affected[v.key()] = true
+			}
+		}
+	}
+	for _, v := range rows {
+		if v.Inbox {
+			delete(affected, v.key())
+		}
+	}
+	keep := rows[:0]
+	for _, v := range rows {
+		if affected[v.key()] || r.matches(v) && (r.trash || v.ThreadID == "") {
+			changed[v.Tab] = true
+			continue
+		}
+		keep = append(keep, v)
+	}
+	return keep, changed
+}
+
+func (r actionResult) filterFolder(rows []message, q string) []message {
+	keep := rows[:0]
+	for _, m := range rows {
+		if r.matches(m) {
+			if r.trash || r.thread && q == "in:inbox" {
+				continue
+			}
+			m.Inbox = false
+		}
+		keep = append(keep, m)
+	}
+	return keep
+}
+
+// Only replay confirmed actions against requests already in flight.
+// Like recentReads, negative indices identify folders, not inbox tabs.
+func (s *screen) rememberAction(index int, r actionResult) {
+	if s.pendingActions == nil {
+		s.pendingActions = make(map[string][]actionResult)
+	}
+	k := readKey(r.account, index, "")
+	s.pendingActions[k] = append(s.pendingActions[k], r)
+}
+
+func (s *screen) reconcileInbox(account string, tab int, rows []message) []message {
+	s.reconcileReads(account, tab, rows)
+	k := readKey(account, tab, "")
+	for _, r := range s.pendingActions[k] {
+		rows, _ = r.filterInbox(rows)
+	}
+	delete(s.pendingActions, k)
+	return rows
 }

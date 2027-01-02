@@ -168,7 +168,7 @@ Token-only -live stays read-only by default. With -live -write the supplied toke
 - a or the Archive button removes INBOX from the selection. Archived mail remains in All Mail.
 - d or the Trash button asks before moving the selected thread or message to Trash. Press y to confirm or Esc to cancel.
 - No permanent delete. Thread actions are blocked if a loaded member is a draft or trashed.
-- Actions wait for a successful response and are unavailable during synchronization.
+- Trash and Archive work while mail syncs or folders load. Messages move only after the server confirms the action.
 
 Inbox counts cover loaded messages. Other folders fetch their own pages of eight. Search filters the loaded view. External images are off by default. HTML-only messages show
 snippets unless a renderer is configured.

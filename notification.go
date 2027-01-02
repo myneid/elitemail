@@ -82,7 +82,7 @@ func (s *screen) runChoice(c mailChoice) tea.Cmd {
 	if b == nil || !s.live || !s.writable || !b.write || s.boxFor(b.email) != b || c.id == "" || s.ctx.Err() != nil {
 		return nil
 	}
-	if s.busyAction || s.confirmID != "" || s.draft != nil || s.updates != nil || s.anyBusy() {
+	if s.busyAction || s.confirmID != "" || s.draft != nil {
 		if time.Now().Before(c.retryUntil) {
 			return tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return c })
 		}

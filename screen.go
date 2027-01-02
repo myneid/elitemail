@@ -57,6 +57,10 @@ func (s *screen) sync() tea.Cmd {
 	s.generation++
 	for _, b := range boxes {
 		b.inboxDirty = false
+		// A fresh sync supersedes older pagination requests.
+		for tab := range tabs {
+			delete(s.pendingActions, readKey(b.email, tab, ""))
+		}
 		b.pending = [4]bool{true, true, true, true}
 	}
 	s.remaining = len(tabs) * len(boxes)
@@ -161,7 +165,7 @@ func (s *screen) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case batch:
-		s.reconcileReads(x.account, x.tab, x.mail)
+		x.mail = s.reconcileInbox(x.account, x.tab, x.mail)
 		s.apply(x)
 		if box := s.inbox(x.account); x.err == nil && box != nil && box.store != nil {
 			if err := box.store.save(x); err != nil {
