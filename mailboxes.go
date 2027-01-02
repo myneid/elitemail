@@ -179,20 +179,6 @@ func (m model) inboxMail() []message {
 	return out
 }
 
-func (m model) anyBusy() bool {
-	if m.anyPending() {
-		return true
-	}
-	for _, b := range m.boxes {
-		for _, p := range b.pages {
-			if p.busy {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // customLabels unions the user labels of the selected accounts by name, so
 // a shared label such as Receipts appears once in the sidebar.
 func (m model) customLabels() []folderSpec {

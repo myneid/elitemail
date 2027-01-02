@@ -162,3 +162,81 @@ func TestNarrowThreadBar(t *testing.T) {
 		t.Fatal("wrong target")
 	}
 }
+
+func TestActionsDuringSync(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		key             rune
+		syncFirst, fail bool
+	}{
+		{"trash", 'd', false, false}, {"archive", 'a', false, false}, {"sync first", 'd', true, false}, {"failure", 'd', false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &screen{ctx: context.Background(), model: model{live: true, writable: true}, updates: make(chan batch), remaining: 1}
+			b := s.use("fake", "me@example.org")
+			m := message{ID: "abc", threadMeta: threadMeta{ThreadID: "thread"}, Account: b.email, Inbox: true}
+			s.mail = []message{m}
+			b.pending[0] = true
+			b.pending[1] = true
+			b.pages = map[int]folderPage{3: {busy: true}}
+			_, cmd := s.Update(actionKey(tc.key))
+			if tc.key == 'd' {
+				if s.confirmID != "thread" {
+					t.Fatal("trash blocked", s.feedback)
+				}
+				_, cmd = s.Update(actionKey('y'))
+			}
+			if cmd == nil || !s.busyAction {
+				t.Fatal("action blocked", s.feedback)
+			}
+			syncReply := func() { s.Update(batch{account: b.email, mail: []message{m}}) }
+			if tc.syncFirst {
+				syncReply()
+			}
+			r := actionResult{account: b.email, id: "thread", thread: true, trash: tc.key == 'd'}
+			if tc.fail {
+				r.err = io.ErrUnexpectedEOF
+			}
+			s.Update(r)
+			if !tc.syncFirst {
+				syncReply()
+			}
+			olderRow := m
+			olderRow.Tab = 1
+			s.Update(older{account: b.email, tab: 1, page: folderPage{mail: []message{olderRow}}})
+			s.Update(folderResult{account: b.email, index: 3, page: folderPage{mail: []message{m}}})
+			if len(s.pendingActions) != 0 {
+				t.Fatal("stale action retained")
+			}
+			if (len(s.mail) > 0) != tc.fail {
+				t.Fatal("wrong inbox state", s.mail)
+			}
+			rows := b.page(3).mail
+			if r.trash && !tc.fail {
+				if len(rows) != 0 {
+					t.Fatal("trash resurrected in All Mail")
+				}
+			} else if len(rows) != 1 || rows[0].Inbox != tc.fail {
+				t.Fatal("wrong All Mail state", rows)
+			}
+			s.remaining = 1
+			syncReply()
+			if len(s.mail) == 0 {
+				t.Fatal("later restore hidden")
+			}
+		})
+	}
+}
+
+func TestConfirmTrashRejectsAccountChange(t *testing.T) {
+	s := &screen{model: model{live: true, writable: true, mail: []message{{ID: "same", Account: "one", Inbox: true}}}}
+	s.use("fake", "one")
+	s.Update(actionKey('d'))
+	if s.confirmID == "" {
+		t.Fatal("missing confirmation")
+	}
+	s.mail[0].Account = "two"
+	if _, cmd := s.Update(actionKey('y')); cmd != nil || s.busyAction {
+		t.Fatal("target account changed")
+	}
+}

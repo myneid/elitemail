@@ -283,7 +283,7 @@ func (s *screen) handleEvent(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
 	case older:
 		if x.generation == s.generation {
-			s.reconcileReads(x.account, x.tab, x.page.mail)
+			x.page.mail = s.reconcileInbox(x.account, x.tab, x.page.mail)
 		}
 		s.appendOlder(x)
 		return s, s.prepare()
@@ -301,6 +301,21 @@ func (s *screen) handleEvent(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return s, nil
 		}
 		s.reconcileReads(x.account, -x.index, x.page.mail)
+		k := readKey(x.account, -x.index, "")
+		actions := s.pendingActions[k]
+		delete(s.pendingActions, k)
+		for _, r := range actions {
+			q := s.spec(x.index).q
+			if r.trash && q == "in:trash" {
+				// The old Trash listing may not yet contain the moved message.
+				delete(b.pages, x.index)
+				if s.folder == x.index {
+					return s, s.fetchFolder(true, false)
+				}
+				return s, nil
+			}
+			x.page.mail = r.filterFolder(x.page.mail, q)
+		}
 		old := b.page(x.index)
 		if x.page.err != nil {
 			old.busy = false
